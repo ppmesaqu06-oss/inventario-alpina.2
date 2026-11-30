@@ -99,6 +99,9 @@
         {
           "name": "archivo",
           "accept": [
+            ".opsflow",
+            "application/octet-stream",
+            "application/json",
             ".xlsx",
             ".xlsm",
             ".xls",

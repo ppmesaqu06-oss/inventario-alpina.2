@@ -1,7 +1,7 @@
 /* Service worker · ALPINA · TOMA DE INVENTARIO
    El nombre del cache lleva el sello de compilacion: cada build nuevo invalida
    el anterior y la app se actualiza sola en el celular.                        */
-var V = "2026.11.30.1224";
+var V = "2026.11.30.1227";
 var C = "alpina-inventario-" + V;
 var CS = "alpina-compartido";   /* bandeja de archivos recibidos con «Compartir» (WhatsApp, Meet, Drive…): NO se borra al actualizar */
 var COCR = "alpina-ocr-t511-bin";  /* lector de texto (carpeta ocr/, ~4 MB): se baja UNA vez, solo si se usa el proceso 6, y sobrevive a las actualizaciones */
@@ -37,6 +37,10 @@ self.addEventListener("fetch", function(e){
     e.respondWith((async function(){
       try{
         var fd = await req.formData();
+        /* Mensaje de WhatsApp compartido como TEXTO (sirve con WhatsApp duplicada): trae el enlace #r=… */
+        var txt = ["texto","enlace","titulo"].map(function(k){ var v=fd.get(k); return typeof v==="string" ? v : ""; }).join(" ");
+        var m = txt.match(/[#&?]r=([A-Za-z0-9_-]+)/);
+        if(m) return Response.redirect(new URL("./index.html#r="+m[1], self.registration.scope).href, 303);
         var fs = fd.getAll("archivo").filter(function(f){ return f && typeof f !== "string"; });
         if(fs.length){
           await caches.delete(CS);

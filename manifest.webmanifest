@@ -95,6 +95,9 @@
     "method": "POST",
     "enctype": "multipart/form-data",
     "params": {
+      "title": "titulo",
+      "text": "texto",
+      "url": "enlace",
       "files": [
         {
           "name": "archivo",

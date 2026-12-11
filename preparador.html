@@ -50,7 +50,7 @@ ol li{margin-bottom:6px}
   </div>
   <div class="card">
     <h2>3 · Generar y enviar</h2>
-    <button class="btn out" id="btnCarpeta">📁 Elegir carpeta de Drive (02_Para_Recibo)</button> <span class="hint" id="carpetaNom">Opcional: si elige carpeta, «Descargar» también guarda ahí.</span><br>
+    <button class="btn out" id="btnCarpeta">📁 Elegir carpeta de Drive (02_Para_Recibo)</button> <span class="hint" id="carpetaNom">Opcional. Sin carpeta, el archivo se descarga normal.</span><br>
     <button class="btn pri" id="btnCifrar" disabled>🔒 Generar archivos para el recibo</button>
     <button class="btn out" id="btnWa" disabled>💬 Abrir WhatsApp Web</button>
     <button class="btn out" id="btnXlsx" disabled>📊 Descargar Excel</button>
@@ -741,7 +741,20 @@ $("btnCifrar").addEventListener("click",function(){
 });
 $("btnCarpeta").addEventListener("click",function(){
   if(!window.showDirectoryPicker){ $("carpetaNom").textContent="Este navegador no puede: use Chrome en el PC. El archivo se descarga."; return; }
-  window.showDirectoryPicker({mode:"readwrite"}).then(function(d){ carpeta=d; $("carpetaNom").innerHTML='<span class="ok">✓ Se guardará en: '+esc(d.name)+'</span>'; },function(){});
+  var prev=carpeta, prevTxt=$("carpetaNom").innerHTML;
+  function abrir(opts){ return window.showDirectoryPicker(opts); }
+  var p;
+  try { p=abrir({mode:"readwrite",startIn:"documents"}); } catch(x){ p=abrir({mode:"readwrite"}); }
+  p.catch(function(e){
+    if(e&&e.name==="AbortError") throw e;
+    if(e&&e.name==="TypeError") return abrir({mode:"readwrite"});
+    throw e;
+  }).then(function(d){ carpeta=d; $("carpetaNom").innerHTML='<span class="ok">✓ Se guardará en: '+esc(d.name)+'</span>'; },function(e){
+    if(e&&e.name==="AbortError"){ $("carpetaNom").innerHTML=prevTxt; return; }
+    var aviso='Chrome no permite esa carpeta (Descargas, Escritorio, Documentos o la raíz de OneDrive). Cree y elija una SUBCARPETA, por ejemplo «remisiones». Es opcional: sin carpeta el archivo se descarga igual.';
+    if(prev){ $("carpetaNom").innerHTML='<span class="mal">'+esc(aviso)+'</span><br><span class="ok">Se conserva la carpeta anterior: '+esc(prev.name)+'</span>'; }
+    else { $("carpetaNom").innerHTML='<span class="mal">'+esc(aviso)+'</span>'; }
+  });
 });
 $("btnXlsx").addEventListener("click",function(){
   var ok=leidas.filter(function(R){ return R.ok; }); if(!ok.length) return;

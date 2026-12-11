@@ -536,6 +536,7 @@ body.p7 #amvCubPlan.on{display:block}
     <div class="f">
       <label>Descripción del material</label>
       <div class="desc" id="outDesc">—</div>
+      <div id="inDescBox" style="display:none;margin-top:6px"><label style="color:var(--bad,#d32f2f)">Descripción (digítela)</label><input type="text" id="inDescNew" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase" placeholder="DESCRIPCIÓN DEL PRODUCTO"></div>
       <div class="emb2" id="outEmb2"></div>
     </div>
     <button class="btn out sm" id="btnEditCap" style="margin-top:8px">✏️ CORREGIR EMBALAJE</button>
@@ -1058,7 +1059,7 @@ body.p7 #amvCubPlan.on{display:block}
     <h3>➕ Crear código nuevo · EAN · SKU · Descripción</h3>
     <div class="f"><label>EAN / código de barras</label><input type="text" id="bEan" inputmode="numeric" placeholder="7700000000000"></div>
     <div class="f"><label>SKU</label><input type="text" id="bSku" inputmode="numeric" placeholder="1023"></div>
-    <div class="f"><label>Descripción</label><input type="text" id="bDes" placeholder="Se autocompleta con el SKU si existe en el maestro"></div>
+    <div class="f"><label>Descripción</label><input type="text" id="bDes" placeholder="Se autocompleta con el SKU si existe en el maestro" autocapitalize="characters" style="text-transform:uppercase"></div>
     <div class="grid2">
       <button class="btn pri sm" id="btnBadd">➕ AGREGAR / ACTUALIZAR</button>
       <button class="btn gry sm" id="btnBclear">✖ LIMPIAR CAMPOS</button>
@@ -1332,7 +1333,8 @@ body.p7 #amvCubPlan.on{display:block}
 <div class="ov" id="ovCap"><div class="md">
   <h3 id="capTit">📦 Capacidad del SKU</h3>
   <div class="f"><label>SKU</label><input type="text" id="cpSku" inputmode="numeric"></div>
-  <div class="f"><label>Descripción</label><input type="text" id="cpDesc" autocomplete="off"></div>
+  <div class="f" id="cpDescF"><label>Descripción (digítela · queda en MAYÚSCULAS)</label><input type="text" id="cpDesc" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase"><div class="hint" id="cpDescAv" style="display:none;color:var(--bad,#d32f2f);font-weight:800;margin-top:4px">Falta la descripción: este SKU no está en el maestro.</div></div>
+  <div class="hint" id="cpDescMae" style="display:none;margin:-4px 0 8px;font-weight:700"></div>
   <div class="grid2">
     <div class="f"><label>Tipo (refrigerado, aséptico…)</label><input type="text" id="cpTipo" autocomplete="off"></div>
     <div class="f"><label>Embalaje</label><input type="text" id="cpEmb" autocomplete="off" placeholder="CUBETA GRANDE"></div>
@@ -1417,7 +1419,7 @@ body.p7 #amvCubPlan.on{display:block}
   <h3>🔗 Código no registrado</h3>
   <div class="f"><label>EAN leído</label><input type="text" id="lkEan" readonly></div>
   <div class="f"><label>SKU al que corresponde</label><input type="text" id="lkSku" inputmode="numeric" placeholder="Digite el SKU"></div>
-  <div class="f"><label>Descripción</label><input type="text" id="lkDes" placeholder="Descripción"></div>
+  <div class="f"><label>Descripción</label><input type="text" id="lkDes" placeholder="Descripción" autocapitalize="characters" style="text-transform:uppercase"></div>
   <div class="grid2">
     <button class="btn pri sm" id="btnLkOk">💾 GUARDAR EN LA BASE</button>
     <button class="btn gry sm" id="btnLkX">✖ CANCELAR</button>
@@ -3505,7 +3507,31 @@ function equivalencia(sku,q){
   return { cubetas: cub, estibas: est, cap:c };
 }
 
+/* Descripciones digitadas: siempre en MAYÚSCULAS, sin espacios dobles */
+function descMay(s){ return String(s==null?"":s).replace(/\s+/g," ").trim().toUpperCase(); }
+function descMayInput(el){
+  var p=el.selectionStart, v=el.value.toUpperCase();
+  if(v!==el.value){ el.value=v; try{ el.setSelectionRange(p,p); }catch(e){} }
+}
+function descMayAttach(id){
+  var el=$(id); if(!el) return;
+  el.setAttribute("autocapitalize","characters"); el.style.textTransform="uppercase";
+  el.addEventListener("input",function(){ descMayInput(el); });
+}
+/* En captura: si el SKU no está en el maestro y no hay descripción, se muestra el campo para digitarla */
+function descNuevaVer(v){ if($("inDescBox")){ $("inDescBox").style.display=v?"block":"none"; if(!v) $("inDescNew").value=""; } }
+/* Guarda en cap (si ya tiene registro propio) o en bd la descripción digitada para un SKU fuera del maestro */
+function descNuevaGuardar(sku){
+  if(!sku || maestro(sku) || !$("inDescBox") || $("inDescBox").style.display==="none") return;
+  var d=descMay($("inDescNew").value); if(!d) return;
+  curDesc=d; $("outDesc").textContent=d;
+  if(cap[sku]){ cap[sku]=Object.assign({},cap[sku],{desc:d}); save(K_CAP,cap); }
+  else { bd[sku]={sku:sku,desc:d}; save(K_BD,bd); }
+  descNuevaVer(false);
+}
+
 function setItem(sku,desc,src,code){
+  descNuevaVer(false);
   uxcSel = 0; embMezcla = [];                      /* cada SKU arranca con su embalaje habitual */
   var m = sku?maestro(sku):null;
   cur = sku ? {sku:sku} : null;
@@ -3634,7 +3660,7 @@ function onCode(code,fromCam){
     else { $("inQty").value=String(qGS1||0); calc(); }
   } else if(cfg.aprender!=="0" && cur && cur.sku){
     /* Hay un SKU en pantalla: el código se aprende solo, sin digitar nada */
-    bd[code]={sku:cur.sku, desc:curDesc||""};
+    bd[code]={sku:cur.sku, desc:maestro(cur.sku)?(curDesc||""):descMay(curDesc)};
     var nz2=code.replace(/^0+/,"");
     if(nz2&&nz2!==code) bd[nz2]=bd[code];
     save(K_BD,bd); renderBd(); counters(); avisoBase();
@@ -3687,8 +3713,12 @@ $("inMat").addEventListener("input",function(){
       $("codeState").innerHTML='<span class="badge b-warn">SKU FUERA DEL MAESTRO</span> &nbsp;'+esc(v)+
         (c2?' <span class="badge b-ok">CON EMBALAJE</span>':'')+
         (f2?' <span class="badge b-blu">'+esc(f2.fam)+'</span>':'');
+      if(!curDesc) descNuevaVer(true);
     }
   }
+});
+$("inDescNew").addEventListener("input",function(){
+  descMayInput(this); curDesc=descMay(this.value); $("outDesc").textContent=curDesc||"—";
 });
 $("inQty").addEventListener("input",calc);
 $("inFven").addEventListener("change",avisoVencimiento);
@@ -4141,6 +4171,7 @@ function agregar(auto){
   }
   var q = auto?1:num($("inQty").value);
   if(!(q>0)){ toast("La cantidad debe ser mayor a 0","err"); beep(false); return; }
+  descNuevaGuardar(cur.sku);
   var m = maestro(cur.sku);
   var d = modActual();
   var motcod = d.averia ? $("inMotivo").value : "";
@@ -4203,7 +4234,7 @@ function agregar(auto){
     mod: d.id, motcod: motcod, motivo: motivo, submot: submot, lote: lote, fven: fven, obs: obs, cons: cons,
     ubic: ubic, conteo: conteo, plan: plan, fpl: fpl,
     tcub: tcub, test: test, cubs: +ncub.toFixed(2), emb: embL, su: suL,
-    ean: curEan||"", sku: cur.sku, desc: curDesc||(m?m.desc:""),
+    ean: curEan||"", sku: cur.sku, desc: m?(curDesc||m.desc):descMay(curDesc),
     tipo: m?m.tipo:"", grupo: m?m.grupo:"", umb: m?m.umb:"UN",
     cu: m?m.cu:0, qty:+q.toFixed(3), ct:+(q*(m?m.cu:0)).toFixed(2)
   });
@@ -4260,9 +4291,9 @@ $("lkSku").addEventListener("input",function(){
 });
 $("btnLkX").addEventListener("click",function(){ $("ovLink").classList.remove("on"); focusCode(false); });
 $("btnLkOk").addEventListener("click",function(){
-  var e=$("lkEan").value.trim(), s=$("lkSku").value.trim(), d=$("lkDes").value.trim();
+  var e=$("lkEan").value.trim(), s=$("lkSku").value.trim(), d=descMay($("lkDes").value);
   if(!e||!s){ toast("EAN y SKU son obligatorios","err"); return; }
-  var m=maestro(s); if(!d) d=m?m.desc:"";
+  var m=maestro(s); if(!d) d=descMay(m?m.desc:"");
   if(!d){ toast("Digite la descripción","err"); return; }
   if(huPend && (e===huPend || e.length>=18)){ hu[e]={sku:s,desc:d}; save(K_HU,hu); huPend=""; }
   else { bd[e]={sku:s,desc:d}; save(K_BD,bd); }
@@ -5359,10 +5390,10 @@ $("bSku").addEventListener("input",function(){
   if(m) $("bDes").value=m.desc;
 });
 $("btnBadd").addEventListener("click",function(){
-  var e=$("bEan").value.trim().replace(/[^0-9A-Za-z\-]/g,""), s=$("bSku").value.trim(), d=$("bDes").value.trim();
+  var e=$("bEan").value.trim().replace(/[^0-9A-Za-z\-]/g,""), s=$("bSku").value.trim(), d=descMay($("bDes").value);
   if(!e){ toast("Digite el EAN","err"); return; }
   if(!s){ toast("Digite el SKU","err"); return; }
-  if(!d){ var m=maestro(s); d=m?m.desc:""; }
+  if(!d){ var m=maestro(s); d=descMay(m?m.desc:""); }
   if(!d){ toast("Digite la descripción","err"); return; }
   bd[e]={sku:s,desc:d}; save(K_BD,bd); renderBd(); counters(); avisoBase();
   $("bEan").value=""; $("bSku").value=""; $("bDes").value="";
@@ -6294,6 +6325,15 @@ function capOrigen(sku){
   if(CAP_BASE[sku]||CAP_BASE[String(sku).replace(/^0+/,"")]) return "APP";
   return "";
 }
+/* Si el SKU ya está en el maestro la descripción viene del código: se oculta el campo.
+   Si no está, se muestra para digitarla (obligatoria). */
+function cpDescVer(){
+  var s=$("cpSku").value.trim().replace(/\s+/g,""), m=s?maestro(s):null;
+  $("cpDescF").style.display = m?"none":"";
+  $("cpDescAv").style.display="none";
+  $("cpDescMae").style.display = m?"block":"none";
+  if(m) $("cpDescMae").textContent="Descripción del maestro: "+(m.desc||"");
+}
 function abrirCap(sku){
   var c = sku?capDe(sku):null;
   capEdit = sku||"";
@@ -6301,7 +6341,8 @@ function abrirCap(sku){
   $("cpSku").value  = sku||"";
   $("cpSku").readOnly = !!sku;
   var m = sku?maestro(sku):null;
-  $("cpDesc").value = c?(c.desc||(m?m.desc:"")):(m?m.desc:"");
+  $("cpDesc").value = descMay(c?(c.desc||(m?m.desc:"")):(m?m.desc:""));
+  cpDescVer();
   $("cpTipo").value = c?(c.tipo||""):"";
   $("cpEmb").value  = c?(c.emb||""):"";
   $("cpCub").value  = c?(c.cub||cubDeEmb(c)||"GR"):"GR";
@@ -6324,12 +6365,14 @@ $("btnCapOk").addEventListener("click",function(){
   if(!sku){ toast("Digite el SKU","err"); return; }
   var uxc=num($("cpUxc").value);
   if(!(uxc>0)){ toast("Las unidades por cubeta deben ser mayores a 0","err"); return; }
+  var mCap=maestro(sku), descCap=descMay(mCap?mCap.desc:$("cpDesc").value);
+  if(!mCap && !descCap){ $("cpDescF").style.display=""; $("cpDescAv").style.display="block"; $("cpDesc").focus(); toast("Digite la descripción del SKU nuevo","err"); return; }
   var cxe=num($("cpCxe").value), uxe=num($("cpUxe").value);
   if(!uxe && cxe) uxe=uxc*cxe;                 /* si no lo dan, se deduce */
   cap[sku]={
     tipo:$("cpTipo").value.trim(), emb:$("cpEmb").value.trim(),
     cub:$("cpCub").value, uxc:uxc, uxe:uxe, cxe:cxe,
-    kg:num($("cpKg").value), cod:$("cpCub").value, desc:$("cpDesc").value.trim()
+    kg:num($("cpKg").value), cod:$("cpCub").value, desc:descCap
   };
   save(K_CAP,cap); pintarCap(); renderCap();
   $("ovCap").classList.remove("on");
@@ -9544,7 +9587,9 @@ skuSugAttach("novSku",{ctx:skuCtxNov,pick:function(){ $("novCant").focus(); }});
 skuSugAttach("novSkuLl",{ctx:skuCtxNov,pick:function(){ $("novCantLl").focus(); }});
 skuSugAttach("bSku");
 skuSugAttach("lkSku");
-skuSugAttach("cpSku",{pick:function(){ var v=$("cpSku").value.trim(), m=maestro(v)||famDe(v); if(m && m.desc && !$("cpDesc").value.trim()) $("cpDesc").value=m.desc; }});
+skuSugAttach("cpSku",{pick:function(){ var v=$("cpSku").value.trim(), m=maestro(v)||famDe(v); if(m && m.desc && !$("cpDesc").value.trim()) $("cpDesc").value=descMay(m.desc); cpDescVer(); }});
+$("cpSku").addEventListener("input",cpDescVer);
+descMayAttach("cpDesc"); descMayAttach("lkDes"); descMayAttach("bDes");
 window.addEventListener("scroll",function(e){ if(SS.box && e.target===SS.box) return; skuSugPos(); },true);
 window.addEventListener("resize",skuSugPos);
 document.addEventListener("pointerdown",function(e){            /* un toque fuera de la lista y del campo la cierra */
@@ -12246,7 +12291,7 @@ var deferredPrompt=null;
 var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone===true;
 var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
-var APP_VER="2026.12.11.1300";
+var APP_VER="2026.12.11.1400";
 if($("verMsg")) $("verMsg").textContent="Versión "+APP_VER;
 if("serviceWorker" in navigator && location.protocol==="https:"){
   var recargando=false, actualizacionLista=false, habiaControl=!!navigator.serviceWorker.controller;

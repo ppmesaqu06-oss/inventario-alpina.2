@@ -2233,7 +2233,7 @@ function cruzar(remLineas, recibo, umbral){
   (recibo||[]).forEach(function(l){ var p=prod(l.sku); if(!info[p]) info[p]={desc:l.desc||"", um:(l.umb||"UN").toUpperCase()}; });
   var todos=unicos(Object.keys(rem).concat(Object.keys(rec)));
   var filas=todos.map(function(p){
-    var cr=rem[p]||0, cc=rec[p]||0, d=r3(cc-cr), a=Math.abs(d), kg=info[p].um==="KG";
+    var cr=rem[p]||0, cc=rec[p]||0, d=r3(cc-cr), a=Math.abs(d), kg=info[p].um==="KG";   /* producto de cantidad libre: la diferencia fraccionaria (<1) es ajuste de báscula */
     var estado = d===0 ? "OK" : (d<0 ? "Faltante" : "Sobrante");
     var clasif = d===0 ? "Sin novedad" : (a>=umbral || !kg ? "Mayor impacto (>=1)" : "Ajuste decimal (<1)");
     return {prod:p, desc:info[p].desc, um:info[p].um, remision:cr, recibido:cc, dif:d, abs:a,
@@ -2405,18 +2405,101 @@ function cabeceraRemision(texto){
   if(!o || o.formato!==FORMATO) return null;
   return {centro:o.centro, remisiones:o.remisiones, referencias:o.referencias, preparo:o.preparo, preparado:o.preparado};
 }
+/* ---- Detección por CONTENIDO (no por nombre ni tipo MIME) ----
+   Un archivo de remisión puede llegar como .opsflow, .txt, .bin, sin extensión, con BOM,
+   en UTF-16, dentro de un mensaje de WhatsApp, como enlace «#r=…» o solo el base64url. */
+function errCod(codigo, msg){ var e=new Error(msg); e.codigo=codigo; return e; }
+/* bytes -> {tipo:"texto",texto} | {tipo:"pdf"|"excel"|"imagen"|"binario"} */
+function decodificarBytes(buf){
+  var u=(buf instanceof Uint8Array)?buf:new Uint8Array(buf||0), n=u.length, i;
+  if(!n) return {tipo:"texto", texto:""};
+  if(n>=4 && u[0]===0x25 && u[1]===0x50 && u[2]===0x44 && u[3]===0x46) return {tipo:"pdf"};
+  if(n>=4 && u[0]===0x50 && u[1]===0x4B && u[2]===0x03 && u[3]===0x04) return {tipo:"excel"};
+  if(n>=4 && u[0]===0xD0 && u[1]===0xCF && u[2]===0x11 && u[3]===0xE0) return {tipo:"excel"};
+  if(n>=4 && ((u[0]===0x89 && u[1]===0x50 && u[2]===0x4E && u[3]===0x47) || (u[0]===0xFF && u[1]===0xD8 && u[2]===0xFF))) return {tipo:"imagen"};
+  function dec(enc,desde){ try{ return new TextDecoder(enc).decode(u.subarray(desde||0)); }catch(e){ return null; } }
+  var t=null;
+  if(n>=3 && u[0]===0xEF && u[1]===0xBB && u[2]===0xBF) t=dec("utf-8",3);
+  else if(n>=2 && u[0]===0xFF && u[1]===0xFE) t=dec("utf-16le",2);
+  else if(n>=2 && u[0]===0xFE && u[1]===0xFF) t=dec("utf-16be",2);
+  else {
+    var lim=Math.min(n,400), par=0, impar=0;
+    for(i=0;i<lim;i++){ if(u[i]===0){ if(i%2) impar++; else par++; } }
+    if(impar>lim/5 && par===0) t=dec("utf-16le");
+    else if(par>lim/5 && impar===0) t=dec("utf-16be");
+    else if(par+impar>0 && (par+impar)>lim/20) return {tipo:"binario"};
+    else {
+      t=dec("utf-8");
+      if(t!==null){ var malos=(t.match(/\uFFFD/g)||[]).length; if(malos>Math.max(8,t.length/10)) return {tipo:"binario"}; }
+    }
+  }
+  if(t===null) return {tipo:"binario"};
+  return {tipo:"texto", texto:t};
+}
+function aContenedor(o){ return (o && typeof o==="object" && o.formato===FORMATO) ? o : null; }
+function jsonDe(t){
+  var o=null;
+  try{ o=JSON.parse(t); }catch(e){ return null; }
+  if(typeof o==="string"){ try{ o=JSON.parse(o); }catch(e2){ return null; } }   /* JSON entre comillas */
+  return aContenedor(o);
+}
+function bytesBase64Url(s){
+  var q=String(s).replace(/[\s"'`<>*~]+$/g,"").replace(/^[\s"'`<>*~]+/,"");
+  if(q.length<40 || /[^A-Za-z0-9_\-+\/=\s]/.test(q)) return null;
+  try{ return deUtf8(deB64(q.replace(/-/g,"+").replace(/_/g,"/"))); }catch(e){ return null; }
+}
+/* texto cualquiera -> {ok:true, obj, texto(JSON del contenedor), via} | {ok:false, codigo, msg} */
+function extraerRemision(entrada){
+  var s=String(entrada==null?"":entrada).replace(/^[\uFEFF\u200B-\u200F\u202A-\u202E\u2060]+/,"").replace(/\u0000/g,"");
+  var t=s.trim();
+  if(!t) return {ok:false, codigo:"vacio", msg:"El archivo está vacío: no trae ninguna remisión"};
+  if(/^%PDF-/.test(t)) return {ok:false, codigo:"pdf", msg:"Eso es un PDF, no la remisión cifrada. Pida el enlace o el archivo .opsflow"};
+  /* 1) contenedor JSON directo (con o sin texto alrededor) */
+  var o=jsonDe(t), via="json";
+  if(!o){
+    var norm=t.replace(/[\u201C\u201D\u201E\u201F]/g,'"');
+    o=jsonDe(norm);
+    if(!o){
+      var a=norm.indexOf("{"), b=norm.lastIndexOf("}");
+      if(a>=0 && b>a) o=jsonDe(norm.slice(a,b+1));
+    }
+  }
+  /* 2) enlace #r=… (en cualquier parte del texto, p. ej. mensaje de WhatsApp) */
+  if(!o){
+    var inner=deEnlace(t);
+    if(inner){ o=jsonDe(inner.replace(/^\uFEFF/,"").trim()); if(o) via="enlace"; }
+  }
+  /* 3) solo el base64url de la remisión */
+  if(!o){
+    var cand=t.match(/[A-Za-z0-9_\-+\/=]{60,}/g)||[], j;
+    var unico=bytesBase64Url(t);
+    if(unico){ var ou=jsonDe(unico.replace(/^\uFEFF/,"").trim()); if(ou){ o=ou; via="base64"; } }
+    for(j=0;!o && j<cand.length && j<6;j++){
+      var d=bytesBase64Url(cand[j]); if(!d) continue;
+      var oc=jsonDe(d.replace(/^\uFEFF/,"").trim()); if(oc){ o=oc; via="base64"; }
+    }
+  }
+  if(!o) return {ok:false, codigo:"noremision", msg:"Este archivo no es una remisión de OpsFlow (no trae el contenido cifrado). Pida que se la reenvíen"};
+  if(o.v!==undefined && o.v!==null && Number(o.v)>1) return {ok:false, codigo:"version", msg:"La remisión viene de una versión más nueva de OpsFlow: actualice la app y vuelva a abrirla"};
+  if(!o.sal || !o.iv || !o.datos) return {ok:false, codigo:"incompleta", msg:"La remisión llegó incompleta (le falta parte del contenido): pida que la reenvíen"};
+  return {ok:true, obj:o, texto:JSON.stringify(o), via:via};
+}
 function descifrarRemision(cr, texto, centroEsperado){
-  var o=null; try{ o=JSON.parse(texto); }catch(e){}
-  if(!o || o.formato!==FORMATO) return Promise.reject(new Error("Este archivo no es una remisión de OpsFlow"));
+  var x=extraerRemision(texto);
+  if(!x.ok) return Promise.reject(errCod(x.codigo, x.msg));
+  var o=x.obj;
   if(centroEsperado && String(o.centro)!==String(centroEsperado))
-    return Promise.reject(new Error("Esta remisión es del centro "+o.centro+", no del "+centroEsperado));
+    return Promise.reject(errCod("centro","Esta remisión es del centro "+o.centro+", no del "+centroEsperado));
+  if(!cr || !cr.subtle) return Promise.reject(errCod("crypto","Este navegador no permite abrir la remisión cifrada (falta crypto.subtle): use la app instalada o abra el enlace con https"));
+  var rotura=function(){ throw errCod("danada","La remisión está dañada o fue modificada (no se pudo descifrar): pida que la vuelvan a enviar"); };
   return llave(cr, o.centro, deB64(o.sal)).then(function(k){
     return cr.subtle.decrypt({name:"AES-GCM", iv:deB64(o.iv)}, k, deB64(o.datos));
   }).then(function(pt){
-    var d=JSON.parse(deUtf8(new Uint8Array(pt)));
+    var d;
+    try{ d=JSON.parse(deUtf8(new Uint8Array(pt))); }catch(e){ return rotura(); }
     return {centro:o.centro, remisiones:o.remisiones, referencias:o.referencias, preparo:o.preparo, preparado:o.preparado,
             lineas:d.lineas, totalControl:d.totalControl, fecha:d.fecha, almacen:d.almacen};
-  }, function(){ throw new Error("La remisión está dañada o fue modificada: pida que la vuelvan a enviar"); });
+  }, rotura);
 }
 /* Enlace de la remisión: la remisión cifrada viaja después de «#r=» (esa parte
    nunca sale del celular hacia internet). Sirve aunque WhatsApp no deje pasar
@@ -2437,7 +2520,7 @@ function mensajeEnlace(texto, base){
 function nombreCifrado(rem){ return "REM_"+((rem.remisiones||[]).join("-")||"SIN")+"_C"+(rem.centro||"")+".opsflow"; }
 
 var API={ UMBRAL:UMBRAL, num:num, prod:prod, leerRemision:leerRemision, lineasPdf:lineasPdf, leerRemisionPdf:leerRemisionPdf,
-  cifrarRemision:cifrarRemision, descifrarRemision:descifrarRemision, cabeceraRemision:cabeceraRemision, nombreCifrado:nombreCifrado, enlaceRemision:enlaceRemision, deEnlace:deEnlace, mensajeEnlace:mensajeEnlace, cruzar:cruzar, decidir:decidir, payloadCiego:payloadCiego,
+  cifrarRemision:cifrarRemision, descifrarRemision:descifrarRemision, extraerRemision:extraerRemision, decodificarBytes:decodificarBytes, cabeceraRemision:cabeceraRemision, nombreCifrado:nombreCifrado, enlaceRemision:enlaceRemision, deEnlace:deEnlace, mensajeEnlace:mensajeEnlace, cruzar:cruzar, decidir:decidir, payloadCiego:payloadCiego,
   cierreFinal:cierreFinal, faltanReconteos:faltanReconteos, nombreArchivo:nombreArchivo, resumen:resumen, textoCorreo:textoCorreo };
 if(typeof window!=="undefined") window.CONC=API;
 if(typeof module!=="undefined" && module.exports) module.exports=API;
@@ -3190,7 +3273,7 @@ function renderCic(){
       toast("SKU "+sku+" listo para contar");
     });
   });
-  $("cicTot").textContent=nf(tot,0);
+  $("cicTot").textContent=nf(tot,tot%1?3:0);
   $("cicCon").textContent=nf(con,0);
   $("cicPen").textContent=nf(tot-con,0);
 }
@@ -3402,6 +3485,7 @@ function cubDeEmb(c){
 /* Línea chica «Cubeta pequeña · 18 und por cubeta» (tipo de cubeta y embalaje del SKU).
    Se muestra bajo el SKU y su descripción en las listas de búsqueda y en la descripción elegida. */
 function embLinea(sku){
+  if(esLibre(sku)) return "Cantidad libre (decimales)";
   var c=capDe(sku);
   if(!c) return "";
   var t="";
@@ -3413,6 +3497,7 @@ function embLinea(sku){
 }
 /* Cubetas y estibas que corresponden a una cantidad de unidades */
 function equivalencia(sku,q){
+  if(esLibre(sku)) return null;
   var c=capDe(sku);
   if(!c||!q) return null;
   var cub = c.uxc>0 ? q/c.uxc : null;
@@ -3679,6 +3764,7 @@ function focusEntrada(){
   try{ $(id).focus(); $(id).select&&$(id).select(); }catch(e){}
 }
 function capActualUxc(){
+  if(cur && esLibre(cur.sku)) return 0;       /* cantidad libre: sin embalaje ni cubetas */
   var c = cur?capDe(cur.sku):null;
   if(c&&c.uxc>0) return c.uxc;
   var v = cur ? EMB.variantesDe(0, embVar[cur.sku]) : [];     /* sin habitual: el más visto */
@@ -3760,7 +3846,7 @@ function aplicarModoCant(){
   $("fSuelta").style.display   = usarCub ? "block" : "none";
   $("btnCubCalc").style.display= (puedeCub && forzarUnidades) ? "flex" : "none";
   $("btnModoCant").style.display = (puedeCub && !d.amovil) ? "block" : "none";
-  $("fCubs").style.display = (d.amovil && !puedeCub) ? "none" : "";                 /* proceso 7 sin embalaje: solo las unidades */
+  $("fCubs").style.display = ((d.amovil && !puedeCub) || (cur && esLibre(cur.sku))) ? "none" : "";                 /* proceso 7 sin embalaje (o cantidad libre): solo las unidades */
   $("lblSuelta").textContent = d.amovil ? "Unidades" : "Unidades sueltas";
   $("btnModoCant").textContent = forzarUnidades
     ? "📦 Volver a contar por cubetas"
@@ -3784,9 +3870,11 @@ function aplicarModoCant(){
   if($("avisoDif")) $("avisoDif").textContent="";
 
   if(usarCub) actualizarCubHint();
-  else $("cubHint").textContent = puedeCub
+  else $("cubHint").textContent = (cur && esLibre(cur.sku))
+    ? "Cantidad libre: digite los kilos o unidades con decimales (ej. 2,5)."
+    : (puedeCub
     ? "Digitando en unidades: la equivalencia en cubetas queda de referencia."
-    : "Este SKU no tiene embalaje cargado; digite la cantidad en unidades.";
+    : "Este SKU no tiene embalaje cargado; digite la cantidad en unidades.");
   renderEmb();
 }
 function actualizarCubHint(){
@@ -3992,7 +4080,7 @@ if($("btnTareasReporte")) $("btnTareasReporte").addEventListener("click",functio
     }).join("\n");
     if(tareas.length>TAREAS_REPORTE_MAX) lineas += "\n… y "+(tareas.length-TAREAS_REPORTE_MAX)+" tarea(s) más.";
     var msg = "📊 *Reporte de tareas pendientes*\n🕐 "+fh+"\n\n"+
-      "Hay *"+tareas.length+"* tarea(s) pendiente(s) por bajar, por un total de *"+nf(totalCant,0)+"* unidades a ejecutar:\n\n"+
+      "Hay *"+tareas.length+"* tarea(s) pendiente(s) por bajar, por un total de *"+nf(totalCant,totalCant%1?3:0)+"* unidades a ejecutar:\n\n"+
       lineas;
     window.open("https://wa.me/?text="+encodeURIComponent(msg), "_blank");
   }).catch(function(){
@@ -4074,6 +4162,8 @@ function agregar(auto){
     if(!rp){ beep(false); return; }
     plan = rp.plan; fpl = rp.fecha;
   }
+  var libre  = esLibre(cur.sku);
+  if(libre) conCub = false;                   /* cantidad libre: no se registran cubetas ni embalaje */
   var tcub   = conCub ? $("inCub").value : "";
   var test   = d.recibo ? $("inEst").value : "";
   var ncub   = conCub ? num($("inCubs").value) : 0;
@@ -4192,6 +4282,17 @@ var fav = load(K_FAV, []);
 function esKilo(o){
   return o.umb==="KG" || o.umb==="LB" || o.umb==="G";
 }
+/* Producto de cantidad LIBRE (kilos o quesos): se digita un solo número, con decimales,
+   sin cubetas ni embalaje. Acepta el SKU (texto) o el objeto del maestro. */
+function esLibre(x){
+  var o = (typeof x==="string") ? (maestro(x)||DB[x]) : x;
+  if(!o){
+    /* SKU actual que no está en el maestro: la descripción viene de capacidades/familias (setItem) */
+    if(typeof x==="string" && cur && cur.sku===x) return String(curDesc||"").toUpperCase().indexOf("QUESO")>=0;
+    return false;
+  }
+  return esKilo(o) || String(o.desc||"").toUpperCase().indexOf("QUESO")>=0;
+}
 $("btnSinCod").addEventListener("click",function(){
   $("ovSin").classList.add("on");
   renderSin();
@@ -4207,7 +4308,7 @@ function listaSin(){
   } else {
     for(i=0;i<DBLIST.length && out.length<400;i++){
       var m=DBLIST[i];
-      if(g==="kg" && !esKilo(m)) continue;
+      if(g==="kg" && !esLibre(m)) continue;
       if(q){ if(m.desc.toUpperCase().indexOf(q)<0 && m.mat.indexOf(q)!==0) continue; }
       else if(g==="todo") continue;          /* en «todo» hay que escribir algo */
       out.push(m);
@@ -4247,7 +4348,7 @@ function renderSin(){
       $("ovSin").classList.remove("on");
       setItem(o.mat,o.desc,"MAN","");
       $("inQty").value="0"; calc();
-      toast(o.desc+" · digite "+(esKilo(o)?"los kilos":"las unidades"));
+      toast(o.desc+" · digite "+(esLibre(o)?"la cantidad (admite decimales, ej. 2,5)":"las unidades"));
       setTimeout(function(){ $("inQty").focus(); $("inQty").select(); },150);
     });
   });
@@ -6447,13 +6548,13 @@ function renderIsla(){
       '<td>'+esc(o.desc||"—")+'<br><span style="font-size:9.5px;color:#6B7295">vence '+
       esc(o.fven?fday(new Date(o.fven+"T12:00:00")):"—")+' · '+(esSeco(o.sku,o.cons)?"seco/aséptico":"frío")+
       (o.lote?' · lote '+esc(o.lote):'')+(o.origen==="escaneo"?' · <b>escaneado</b>':'')+'</span></td>'+
-      '<td class="right"><b>'+nf(o.qty,0)+'</b></td>'+
+      '<td class="right"><b>'+nf(o.qty,o.qty%1?3:0)+'</b></td>'+
       '<td class="center"><b>'+(o.dias===null?"—":o.dias)+'</b></td>'+
       '<td class="center"><span class="badge '+cls+'">'+esc(o.clase||"—")+'</span></td></tr>');
   }
   $("tblIsla").querySelector("tbody").innerHTML = h.length?h.join(""):'<tr><td colspan="5"><div class="empty">Sin líneas en este filtro</div></td></tr>';
   $("tVenc").textContent=nf(cV,0); $("tCorta").textContent=nf(cC,0); $("tIsla").textContent=nf(cI,0);
-  $("tIslaUnd").textContent=nf(und,0); $("tIslaVal").textContent=nf(val,0);
+  $("tIslaUnd").textContent=nf(und,und%1?3:0); $("tIslaVal").textContent=nf(val,0);
   var riesgoTot=cV+cC+cI;
   if($("nIsla")){ $("nIsla").textContent=riesgoTot; $("nIsla").style.display=riesgoTot?"inline-block":"none"; }
 }
@@ -6801,7 +6902,7 @@ function dataRows(rows,cols){
       "DESCRIPCIÓN DEL MATERIAL":r.desc, "TIPO":r.tipo||"", "GRUPO":r.grupo||"", "UMB":r.umb||"",
       "CANTIDAD":r.qty, "COSTO UNITARIO":r.cu, "COSTO TOTAL":r.ct,
       "TIPO DE CUBETA":nomCub(r.tcub), "CUBETAS":r.cubs||0, "TIPO DE ESTIBA":nomEst(r.test),
-      "EMBALAJE":(capDe(r.sku)?(capDe(r.sku).emb||capDe(r.sku).tipo):""),
+      "EMBALAJE":(esLibre(r.sku)?"":capDe(r.sku)?(capDe(r.sku).emb||capDe(r.sku).tipo):""),
       "LOTE":r.lote||"", "FECHA VENCIMIENTO":r.fven?fday(new Date(r.fven+"T12:00:00")):"",
       "MOTIVO DE LA BAJA":r.motivo||"",
       "DETALLE DEL MOTIVO":r.submot||"", "OBSERVACIÓN":r.obs||"",
@@ -6868,11 +6969,11 @@ function valorCampo(r,map,i){
     case "ct":     return r.ct;
     case "tcub":   return nomCub(r.tcub);
     case "cubs":   return r.cubs||0;
-    case "cubent": { var cc=capDe(r.sku); return (cc&&cc.uxc>0) ? Math.floor((r.qty||0)/cc.uxc) : 0; }
+    case "cubent": { var cc=capDe(r.sku); if(esLibre(r.sku)) return 0; return (cc&&cc.uxc>0) ? Math.floor((r.qty||0)/cc.uxc) : 0; }
     case "test":   return nomEst(r.test);
-    case "emb":    return capDe(r.sku)?(capDe(r.sku).emb||capDe(r.sku).tipo||""):"";
-    case "uxc":    return capDe(r.sku)?(capDe(r.sku).uxc||""):"";
-    case "cxe":    return capDe(r.sku)?(capDe(r.sku).cxe||""):"";
+    case "emb":    return (!esLibre(r.sku)&&capDe(r.sku))?(capDe(r.sku).emb||capDe(r.sku).tipo||""):"";
+    case "uxc":    return (!esLibre(r.sku)&&capDe(r.sku))?(capDe(r.sku).uxc||""):"";
+    case "cxe":    return (!esLibre(r.sku)&&capDe(r.sku))?(capDe(r.sku).cxe||""):"";
     case "ubic":   return r.ubic||"";
     case "plan":   return r.plan||"";
     case "fpl":    return r.fpl?fday(new Date(r.fpl+"T12:00:00")):"";
@@ -8854,6 +8955,7 @@ function amvCubTxt(sku,u){
     if(pc.mezcla) return EMB.textoConteo(pc.emb, pc.suelta, function(v){ return nf(v,v%1?2:0); }).replace(/ × /g," cub de ")+" und";
     return pc.cubs>0 ? pc.cubs+" cub"+(pc.suelta>0?" + "+nf(pc.suelta,pc.suelta%1?2:0)+" und":"") : "";
   }
+  if(esLibre(sku)) return "";
   var c=capDe(sku);
   if(!c || !(c.uxc>0) || !(u>0)) return "";
   var p=partirEnCubetas(u,c.uxc);
@@ -10859,13 +10961,40 @@ function amvLeerBandeja(){
 function amvVaciarBandeja(){
   try{ if(window.caches) caches.delete(AMV_CACHE_COMP); }catch(e){}
 }
+/* ¿Este archivo compartido parece una remisión cifrada? Por NOMBRE (.opsflow) o por CONTENIDO
+   (JSON opsflow-remision, enlace #r=…, código). Resuelve el texto de la remisión o null. */
+function amvTextoRemision(f){
+  var nom=f.name||"";
+  if(/\.(xlsx|xlsm|xls|pdf|png|jpe?g)$/i.test(nom) || (f.size||0)>RRT_MAX_ARCHIVO) return Promise.resolve(null);
+  return new Promise(function(res){
+    try{
+      var l=new FileReader();
+      l.onload=function(){
+        try{
+          var r=CONC.decodificarBytes(new Uint8Array(l.result));
+          if(r.tipo!=="texto"){ res(/\.opsflow$/i.test(nom) ? "" : null); return; }
+          var x=CONC.extraerRemision(r.texto);
+          res(x.ok ? r.texto : (/\.opsflow$/i.test(nom) ? r.texto : null));     /* .opsflow que no abre: igual va a rrtTexto para dar el error preciso */
+        }catch(e){ res(null); }
+      };
+      l.onerror=function(){ res(/\.opsflow$/i.test(nom) ? "" : null); };
+      l.readAsArrayBuffer(f);
+    }catch(e){ res(null); }
+  });
+}
 function amvRecibirCompartidos(){
   return amvLeerBandeja().then(function(todos){
-    var rems=todos.filter(function(f){ return /\.opsflow$/i.test(f.name||""); }), fs=todos.filter(function(f){ return !/\.opsflow$/i.test(f.name||""); });
+    return Promise.all(todos.map(amvTextoRemision)).then(function(textos){
+      var rems=[], fs=[];
+      todos.forEach(function(f,i){ if(textos[i]!==null) rems.push(textos[i]); else fs.push(f); });
+      return {rems:rems, fs:fs};
+    });
+  }).then(function(cl){
+    var rems=cl.rems, fs=cl.fs;
     if(rems.length){
       amvVaciarBandeja();
       try{ if(/[?&]compartido=/.test(location.search)) history.replaceState(null,"",location.pathname); }catch(e){}
-      rems[0].text().then(function(t){ return rrtTexto(t); });
+      rrtTexto(rems[0]);
       if(rems.length>1) toast("Llegaron "+rems.length+" remisiones: se abre la primera; cargue las demás al terminar","warn");
     }
     if(!fs.length) return rems.length;
@@ -11132,6 +11261,7 @@ function amvDif(n){ return (n>0?"+":"")+nf(n,n%1?2:0); }
 function amvPartes(sku,u){
   var pc=partesContadas(sku,u);
   if(pc) return [pc.cubs, pc.suelta];
+  if(esLibre(sku)) return ["",u];
   var c=capDe(sku);
   if(c && c.uxc>0){ var p=partirEnCubetas(u,c.uxc); return [p.cubs,p.suelta]; }
   return ["",u];
@@ -12116,7 +12246,7 @@ var deferredPrompt=null;
 var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone===true;
 var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
-var APP_VER="2026.11.30.1228";
+var APP_VER="2026.12.10.1200";
 if($("verMsg")) $("verMsg").textContent="Versión "+APP_VER;
 if("serviceWorker" in navigator && location.protocol==="https:"){
   var recargando=false, actualizacionLista=false, habiaControl=!!navigator.serviceWorker.controller;
@@ -12422,8 +12552,13 @@ function rrtCard(){
     c=document.createElement("div"); c.className="card"; c.id="cardRRT";
     ancla.parentNode.insertBefore(c, ancla);
     var f=document.createElement("input"); f.type="file"; f.id="fileRRT"; f.style.display="none";
-    f.accept=".opsflow,application/octet-stream,application/json,text/plain";
-    f.addEventListener("change",function(e){ var x=e.target.files&&e.target.files[0]; e.target.value=""; if(x) rrtArchivo(x); });
+    /* SIN filtro: en Android un tipo/extensión desconocidos (.opsflow) deja el archivo atenuado. Se valida por CONTENIDO. */
+    f.accept="*/*";
+    f.addEventListener("change",function(e){
+      var x=e.target.files&&e.target.files[0];
+      try{ e.target.value=""; }catch(er){}                      /* para poder elegir el mismo archivo otra vez */
+      if(x) rrtArchivo(x);
+    });
     document.body.appendChild(f);
     c.addEventListener("click", rrtClick);
   }
@@ -12482,11 +12617,11 @@ function rrtPintar(){
 function rrtClick(e){
   var b=e.target.closest?e.target.closest("[data-rrt]"):null; if(!b) return;
   var a=b.getAttribute("data-rrt");
-  if(a==="cargar"){ if(!rrtLibre()){ toast("Termine y envíe el recibo actual antes de cargar otra remisión","err"); return; } $("fileRRT").click(); }
+  if(a==="cargar"){ if(!rrtLibre()){ rrtAvisoOcupado(); return; } var fi=$("fileRRT"); try{ fi.value=""; }catch(er){} fi.click(); }
   else if(a==="pegado"){
-    var t=CONC.deEnlace($("rrtPega")?$("rrtPega").value:"");
-    if(!t){ toast("No encuentro el enlace: copie el mensaje completo de WhatsApp","err"); beep(false); return; }
-    rrtTexto(t);
+    var pg=($("rrtPega")?$("rrtPega").value:"");
+    if(!String(pg).trim()){ toast("Pegue primero el mensaje, el enlace o el contenido de la remisión","err"); beep(false); return; }
+    rrtTexto(pg);                      /* acepta mensaje de WhatsApp, enlace #r=, JSON o solo el código */
   }
   else if(a==="cerrar") rrtCerrar();
   else if(a==="reconteo") rrtReconteo();
@@ -12494,12 +12629,32 @@ function rrtClick(e){
   else if(a==="enviar") rrtEnviar();
   else if(a==="siguiente") rrtSiguiente();
 }
+var RRT_MAX_ARCHIVO=8*1024*1024;
+function rrtErr(msg){ toast(msg,"err"); beep(false); }
+function rrtAvisoOcupado(){
+  var c=(rrt&&rrt.cab)?rrt.cab:null;
+  rrtErr("Hay un recibo sin terminar"+(c?" (remisión "+(c.remisiones||[]).join(" · ")+")":"")+
+    ": ciérrelo y envíe el resultado, luego pulse «Siguiente remisión», antes de cargar otra");
+}
 function rrtArchivo(f){
-  if(/\.pdf$/i.test(f.name||"") || f.type==="application/pdf"){ toast("El PDF no se abre en el celular: pida que se lo envíen cifrado (enlace de WhatsApp)","err"); beep(false); return; }
-  var lector=new FileReader();
-  lector.onload=function(){ rrtTexto(String(lector.result||"")); };
-  lector.onerror=function(){ toast("No se pudo leer el archivo","err"); };
-  lector.readAsText(f);
+  try{
+    if(!f){ rrtErr("No se eligió ningún archivo"); return; }
+    if(f.size===0){ rrtErr("El archivo está vacío: no trae ninguna remisión"); return; }
+    if(f.size>RRT_MAX_ARCHIVO){ rrtErr("El archivo es demasiado grande para ser una remisión cifrada"); return; }
+    var lector=new FileReader();
+    lector.onload=function(){
+      try{
+        var r=CONC.decodificarBytes(new Uint8Array(lector.result));
+        if(r.tipo==="pdf"){ rrtErr("Ese archivo es un PDF: el celular no lo abre. Pida el enlace de WhatsApp o el archivo .opsflow"); return; }
+        if(r.tipo==="excel"){ rrtErr("Ese archivo es un Excel/comprimido, no la remisión cifrada. Pida el archivo .opsflow o el enlace"); return; }
+        if(r.tipo==="imagen"){ rrtErr("Ese archivo es una imagen, no la remisión cifrada. Pida el archivo .opsflow o el enlace"); return; }
+        if(r.tipo!=="texto"){ rrtErr("Ese archivo no es texto legible, no parece una remisión de OpsFlow"); return; }
+        rrtTexto(r.texto);
+      }catch(e){ rrtErr("No se pudo procesar el archivo: "+(e&&e.message||e)); }
+    };
+    lector.onerror=function(){ rrtErr("No se pudo leer el archivo (¿se movió o se borró?). Vuelva a elegirlo"); };
+    lector.readAsArrayBuffer(f);
+  }catch(e){ rrtErr("No se pudo abrir el archivo: "+(e&&e.message||e)); }
 }
 function rrtIniciar(d){
   var nref=typeof d.referencias==="number" ? d.referencias : Object.keys(d.referencias||{}).length;
@@ -12512,12 +12667,19 @@ function rrtIniciar(d){
   toast("Remisión "+d.remisiones.join(" · ")+" lista: cuente en ciego");
   return true;
 }
+var rrtUltimoCod="";
+/* Abre una remisión (JSON, enlace, mensaje de WhatsApp o código). Resuelve true si se abrió.
+   rrtUltimoCod guarda el motivo si falló ("ocupado","crypto","danada","noremision","centro"…). */
 function rrtTexto(txt){
-  if(!rrtLibre()){ toast("Termine y envíe el recibo actual antes de cargar otra remisión","err"); return Promise.resolve(false); }
-  if(!(window.crypto && crypto.subtle)){ toast("Este navegador no puede abrir la remisión: use la app instalada","err"); return Promise.resolve(false); }
-  return CONC.descifrarRemision(window.crypto, txt, cfg.cen||null).then(function(d){
-    return rrtIniciar(d);
-  }, function(e){ toast(e&&e.message||"No se pudo abrir la remisión","err"); beep(false); return false; });
+  rrtUltimoCod="";
+  try{
+    if(!rrtLibre()){ rrtUltimoCod="ocupado"; rrtAvisoOcupado(); return Promise.resolve(false); }
+    if(!(window.crypto && crypto.subtle)){ rrtUltimoCod="crypto"; rrtErr("Este navegador no puede abrir la remisión cifrada (falta crypto.subtle): use la app instalada"); return Promise.resolve(false); }
+    return CONC.descifrarRemision(window.crypto, txt, cfg.cen||null).then(function(d){
+      return rrtIniciar(d);
+    }, function(e){ rrtUltimoCod=(e&&e.codigo)||"error"; rrtErr(e&&e.message||"No se pudo abrir la remisión"); return false; })
+    .then(function(ok){ return ok===true; }, function(e){ rrtUltimoCod="error"; rrtErr("Error al preparar el recibo: "+(e&&e.message||e)); return false; });
+  }catch(e){ rrtUltimoCod="error"; rrtErr("No se pudo abrir la remisión: "+(e&&e.message||e)); return Promise.resolve(false); }
 }
 function rrtCerrar(){
   var contado=rrtContado();
@@ -12631,15 +12793,27 @@ var K_RRT_LINK="alp_rrt_link", rrtAbriendo=false;
 function rrtTomarEnlace(){
   var t=CONC.deEnlace(location.hash); if(!t) return;
   try{ localStorage.setItem(K_RRT_LINK,t); }catch(e){}
+  rrtEnlaceAvisado=false;
   try{ history.replaceState(null,"",location.pathname+location.search); }catch(e){}
 }
+var rrtEnlaceAvisado=false;
 function rrtAbrirEnlace(){
   if(rrtAbriendo) return;
   var t=null; try{ t=localStorage.getItem(K_RRT_LINK); }catch(e){}
   if(!t) return;
-  try{ localStorage.removeItem(K_RRT_LINK); }catch(e){}
+  if(!rrtLibre()){                      /* hay un recibo activo: el enlace se conserva para reintentar */
+    if(!rrtEnlaceAvisado){ rrtEnlaceAvisado=true; toast("Llegó una remisión por enlace: termine y envíe el recibo actual y se abrirá sola","warn"); }
+    return;
+  }
+  if(rrtEnlaceAvisado==="fallo") return;  /* ya falló en esta sesión: no se repite el aviso */
   rrtAbriendo=true;
-  rrtTexto(t).then(function(){ rrtAbriendo=false; }, function(){ rrtAbriendo=false; });
+  rrtTexto(t).then(function(ok){
+    rrtAbriendo=false;
+    var cod=rrtUltimoCod;
+    /* solo se borra si se abrió; si falló por algo definitivo (dañada, no es remisión) tampoco sirve reintentar */
+    if(ok || cod==="noremision" || cod==="danada" || cod==="incompleta" || cod==="vacio" || cod==="centro" || cod==="version"){ try{ localStorage.removeItem(K_RRT_LINK); }catch(e){} }
+    else rrtEnlaceAvisado="fallo";
+  }, function(){ rrtAbriendo=false; rrtEnlaceAvisado="fallo"; });
 }
 rrtTomarEnlace();
 window.addEventListener("hashchange",function(){ rrtTomarEnlace(); rrtAbrirEnlace(); });

@@ -103,21 +103,24 @@
           "name": "archivo",
           "accept": [
             ".opsflow",
+            ".txt",
+            ".json",
+            ".bin",
+            ".dat",
             "application/octet-stream",
             "application/json",
+            "text/plain",
+            "text/*",
+            "application/*",
             ".xlsx",
             ".xlsm",
             ".xls",
             ".csv",
-            ".txt",
             ".xml",
             ".html",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.ms-excel.sheet.macroEnabled.12",
-            "application/vnd.ms-excel",
-            "application/octet-stream",
-            "application/*",
-            "text/*"
+            "application/vnd.ms-excel"
           ]
         }
       ]

@@ -1,7 +1,7 @@
 /* Service worker · ALPINA · TOMA DE INVENTARIO
    El nombre del cache lleva el sello de compilacion: cada build nuevo invalida
    el anterior y la app se actualiza sola en el celular.                        */
-var V = "2026.11.30.1228";
+var V = "2026.12.10.1200";
 var C = "alpina-inventario-" + V;
 var CS = "alpina-compartido";   /* bandeja de archivos recibidos con «Compartir» (WhatsApp, Meet, Drive…): NO se borra al actualizar */
 var COCR = "alpina-ocr-t511-bin";  /* lector de texto (carpeta ocr/, ~4 MB): se baja UNA vez, solo si se usa el proceso 6, y sobrevive a las actualizaciones */
@@ -42,6 +42,11 @@ self.addEventListener("fetch", function(e){
         var m = txt.match(/[#&?]r=([A-Za-z0-9_-]+)/);
         if(m) return Response.redirect(new URL("./index.html#r="+m[1], self.registration.scope).href, 303);
         var fs = fd.getAll("archivo").filter(function(f){ return f && typeof f !== "string"; });
+        /* La remisión pegada/compartida como TEXTO plano (JSON cifrado): se guarda como archivo para que la app la reconozca por contenido */
+        var b64 = txt.trim();
+        if(!fs.length && (/opsflow-remision/.test(txt) || (b64.length>200 && /^[A-Za-z0-9_-]+$/.test(b64)))){
+          fs = [ new File([txt], "remision.opsflow", {type:"text/plain"}) ];
+        }
         if(fs.length){
           await caches.delete(CS);
           var c = await caches.open(CS);

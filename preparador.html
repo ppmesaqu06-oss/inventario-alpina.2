@@ -50,16 +50,16 @@ ol li{margin-bottom:6px}
   </div>
   <div class="card">
     <h2>3 · Generar y enviar</h2>
-    <button class="btn out" id="btnCarpeta">📁 Elegir carpeta de Drive (02_Para_Recibo)</button> <span class="hint" id="carpetaNom">Sin carpeta: el archivo se descarga.</span><br>
+    <button class="btn out" id="btnCarpeta">📁 Elegir carpeta de Drive (02_Para_Recibo)</button> <span class="hint" id="carpetaNom">Opcional: si elige carpeta, «Descargar» también guarda ahí.</span><br>
     <button class="btn pri" id="btnCifrar" disabled>🔒 Generar archivos para el recibo</button>
     <button class="btn out" id="btnWa" disabled>💬 Abrir WhatsApp Web</button>
     <button class="btn out" id="btnXlsx" disabled>📊 Descargar Excel</button>
     <p class="hint" id="estado">Elija al menos una remisión (PDF o Excel) que cuadre con su total.</p>
     <div id="mensajes"></div>
     <ol class="hint">
-      <li>Envíe el <b>mensaje con el enlace</b> al chat del celular del recibo («Enviar con WhatsApp Web» o copiar y pegar).</li>
-      <li>En el celular: <b>tocar el enlace</b> → se abre OpsFlow con la remisión. Funciona con WhatsApp normal o duplicada.</li>
-      <li>Sin WhatsApp: el archivo <b>.opsflow</b> queda en la carpeta de Drive elegida. En el celular, en OpsFlow toque <b>Cargar archivo .opsflow</b> y elíjalo desde Drive.</li>
+      <li>Opción 1: pulse <b>Enviar por WhatsApp</b> en la tarjeta (enlace directo al chat del recibo).</li>
+      <li>Opción 2: pulse <b>Descargar archivo .opsflow</b> y mándelo como adjunto por WhatsApp o Drive.</li>
+      <li>En el celular: toque el enlace, o en OpsFlow use <b>Cargar archivo .opsflow</b> y elija el archivo recibido.</li>
     </ol>
   </div>
   <p class="hint">Página pública: <b>https://ppmesaqu06-oss.github.io/inventario-alpina.2/preparador.html</b> · Funciona sin internet una vez abierta: nada sale de su PC salvo lo que usted envíe.</p>
@@ -611,12 +611,27 @@ if(typeof module!=="undefined" && module.exports) module.exports=API;
 var C=window.CONC, leidas=[], mensajes=[];
 var LIMITE_ENLACE=6000;
 var carpeta=null;
-function guardar(txt, nombre){
-  if(!carpeta){ bajar(txt, nombre); return Promise.resolve("descargado"); }
+/* Guarda en la carpeta elegida (si hay). Sin carpeta no hace nada: la descarga la inicia el usuario con su botón. */
+function guardarEnCarpeta(txt, nombre){
+  if(!carpeta) return Promise.resolve(false);
   return carpeta.getFileHandle(nombre,{create:true}).then(function(h){ return h.createWritable(); })
     .then(function(w){ return w.write(txt).then(function(){ return w.close(); }); })
-    .then(function(){ return "carpeta"; }, function(){ bajar(txt, nombre); return "descargado"; });
+    .then(function(){ return true; }, function(){ return false; });
 }
+function descargarMensaje(m){
+  bajar(m.txt, m.nombre);
+  return guardarEnCarpeta(m.txt, m.nombre);
+}
+function avisoDescarga(i, enCarpeta){
+  var el=document.getElementById("aviso-"+i); if(!el) return;
+  el.innerHTML='<span class="ok">✓ Archivo generado: '+esc(mensajes[i].nombre)+' (revise su carpeta Descargas'+(enCarpeta?' y la carpeta elegida':'')+'). Envíelo como adjunto por WhatsApp o Drive.</span>';
+}
+function bajarUno(i){ return descargarMensaje(mensajes[i]).then(function(c){ avisoDescarga(i,c); }); }
+function bajarTodos(){
+  var k=0;
+  (function sig(){ if(k>=mensajes.length) return; var i=k++; bajarUno(i).then(function(){ setTimeout(sig,400); }); })();
+}
+function enlaceWa(m){ return "https://wa.me/?text="+encodeURIComponent(m.msg); }
 /* m = {msg, txt, nombre, largo}: msg es el texto del chat; si el enlace es demasiado largo, msg NO lleva enlace y el archivo .opsflow va como adjunto */
 function armarMensaje(txt, nombre){
   var largo=C.enlaceRemision(txt).length>LIMITE_ENLACE, full=C.mensajeEnlace(txt);
@@ -624,26 +639,39 @@ function armarMensaje(txt, nombre){
     msg: largo ? full.split("\n")[0]+"\nAbra el archivo adjunto (.opsflow) con OpsFlow: en el celular, «Compartir/Abrir con» OpsFlow o «Cargar archivo .opsflow»." : full};
 }
 function pintarMensajes(){
-  var puedeCompartir=!!navigator.share;
-  $("mensajes").innerHTML=mensajes.map(function(m,i){
-    return '<div class="card" style="margin-top:10px"><b>Mensaje '+(i+1)+' para WhatsApp</b>'+
-      (m.largo?'<p class="aviso">El enlace es demasiado largo (más de '+LIMITE_ENLACE+' caracteres) y WhatsApp podría cortarlo. Envíe el archivo <b>'+esc(m.nombre)+'</b> como adjunto (botón «Compartir» o desde la carpeta de Drive) en lugar del enlace.</p>':'')+
+  var cab = mensajes.length>1 ? '<button class="btn pri" data-bajartodos="1">⬇ Descargar todos los .opsflow ('+mensajes.length+')</button>' : '';
+  $("mensajes").innerHTML=cab+mensajes.map(function(m,i){
+    var puedeArch=puedeCompartirArchivo(m);
+    return '<div class="card" style="margin-top:10px"><b>Remisión '+(i+1)+' · archivo: '+esc(m.nombre)+'</b>'+
+      (m.largo?'<p class="aviso">El enlace es demasiado largo (más de '+LIMITE_ENLACE+' caracteres) y WhatsApp podría cortarlo. Use «Descargar archivo .opsflow» (A) o «Compartir archivo» (C) en lugar del enlace.</p>':'')+
       '<textarea readonly rows="4" style="width:100%;margin-top:6px;font-size:13px">'+esc(m.msg)+'</textarea>'+
-      '<button class="btn pri" data-copiar="'+i+'">📋 Copiar mensaje</button>'+
-      (puedeCompartir?'<button class="btn pri" data-compartir="'+i+'">📤 Compartir (elegir WhatsApp o WhatsApp duplicada)</button>':'')+
-      '<button class="btn out" data-wam="'+i+'">💬 Enviar con WhatsApp</button><button class="btn out" data-wa="'+i+'">🖥 WhatsApp Web</button></div>';
+      '<button class="btn pri" data-bajar="'+i+'">⬇ Descargar archivo .opsflow</button>'+
+      '<button class="btn pri" data-wam="'+i+'">💬 Enviar por WhatsApp</button>'+
+      '<button class="btn pri" data-compartir="'+i+'"'+(puedeArch?'':' disabled')+'>📤 Compartir archivo</button>'+
+      '<button class="btn out" data-copiar="'+i+'">📋 Copiar mensaje</button>'+
+      '<button class="btn out" data-wa="'+i+'">🖥 WhatsApp Web</button>'+
+      (puedeArch?'':'<p class="hint">Compartir archivo no está disponible en este navegador: use «Descargar archivo .opsflow» y adjúntelo en WhatsApp.</p>')+
+      '<p id="aviso-'+i+'"></p></div>';
   }).join("");
 }
+function puedeCompartirArchivo(m){
+  try{ return !!(navigator.share && navigator.canShare && typeof File==="function" && navigator.canShare({files:[new File([m.txt], m.nombre, {type:"text/plain"})]})); }catch(e){ return false; }
+}
 function compartir(m, btn){
-  var arch=new File([m.txt], m.nombre, {type:"text/plain"}), datos={files:[arch], text:m.msg, title:"Remisión OpsFlow"};
-  var conArchivo=navigator.canShare && navigator.canShare({files:[arch]});
-  navigator.share(conArchivo||m.largo ? datos : {text:m.msg, title:"Remisión OpsFlow"}).catch(function(e){ if(e && e.name!=="AbortError") btn.textContent="No se pudo compartir: use Copiar mensaje"; });
+  var arch=new File([m.txt], m.nombre, {type:"text/plain"});
+  navigator.share({files:[arch], text:m.msg, title:"Remisión OpsFlow"}).catch(function(e){ if(e && e.name!=="AbortError") btn.textContent="No se pudo compartir: use Descargar archivo"; });
+}
+function enviarWa(m, t){
+  if(m.largo){ var p=t.parentNode.querySelector("p.aviso"); if(p) p.style.fontWeight="bold"; t.textContent="⚠ Enlace muy largo: use Descargar (A) o Compartir (C)"; return; }
+  window.open(enlaceWa(m),"_blank","noopener");
 }
 document.addEventListener("click",function(e){
   var t=e.target; if(!t.getAttribute) return;
   var ci=t.getAttribute("data-copiar"), wi=t.getAttribute("data-wa"), wm=t.getAttribute("data-wam"), cp=t.getAttribute("data-compartir");
-  if(cp!==null) compartir(mensajes[+cp], t);
-  if(wm!==null) window.open("https://wa.me/?text="+encodeURIComponent(mensajes[+wm].msg),"_blank","noopener");
+  if(t.getAttribute("data-bajar")!==null) bajarUno(+t.getAttribute("data-bajar"));
+  if(t.getAttribute("data-bajartodos")!==null) bajarTodos();
+  if(cp!==null && !t.disabled) compartir(mensajes[+cp], t);
+  if(wm!==null) enviarWa(mensajes[+wm], t);
   if(ci!==null){ var m=mensajes[+ci].msg; (navigator.clipboard?navigator.clipboard.writeText(m):Promise.reject()).then(function(){ t.textContent="✓ Copiado: péguelo en el chat del recibo"; },function(){ var a=t.parentNode.querySelector("textarea"); a.select(); document.execCommand("copy"); t.textContent="✓ Copiado"; }); }
   if(wi!==null) window.open("https://web.whatsapp.com/send?text="+encodeURIComponent(mensajes[+wi].msg),"_blank","noopener");
 });
@@ -705,9 +733,9 @@ $("btnCifrar").addEventListener("click",function(){
   $("btnCifrar").disabled=true; $("estado").textContent="Generando…"; mensajes=[]; $("mensajes").innerHTML="";
   var i=0;
   (function sig(){
-    if(i>=buenas.length){ $("estado").innerHTML='<span class="ok">✓ '+buenas.length+' remisión(es) lista(s).</span> Envíe el MENSAJE con el enlace por WhatsApp (funciona también con WhatsApp duplicada). El .opsflow queda de respaldo en 02_Para_Recibo.'; $("btnCifrar").disabled=false; $("btnWa").disabled=false; pintarMensajes(); return; }
+    if(i>=buenas.length){ $("estado").innerHTML='<span class="ok">✓ '+buenas.length+' remisión(es) lista(s).</span> Use los botones de cada tarjeta: enviar por WhatsApp o descargar el archivo .opsflow (nada se ha descargado todavía).'; $("btnCifrar").disabled=false; $("btnWa").disabled=false; pintarMensajes(); return; }
     var R=buenas[i++], rem={lineas:R.lineas, remisiones:R.remisiones, centro:centro, fecha:R.fecha, almacen:R.almacen, totalControl:R.totalControl};
-    C.cifrarRemision(window.crypto, rem, quien).then(function(txt){ mensajes.push(armarMensaje(txt, C.nombreCifrado(rem))); return guardar(txt, C.nombreCifrado(rem)).then(function(){ setTimeout(sig,100); }); },
+    C.cifrarRemision(window.crypto, rem, quien).then(function(txt){ mensajes.push(armarMensaje(txt, C.nombreCifrado(rem))); setTimeout(sig,50); },
       function(e){ $("estado").innerHTML='<span class="mal">No se pudo generar: '+esc(e&&e.message||e)+'</span>'; $("btnCifrar").disabled=false; });
   })();
 });

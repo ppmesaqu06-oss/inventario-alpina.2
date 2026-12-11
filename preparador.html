@@ -27,6 +27,16 @@ th{background:var(--azul2);color:#fff}
 .ok{color:var(--ok);font-weight:700}.mal{color:var(--mal);font-weight:700}.aviso{color:var(--aviso);font-weight:700}
 .hint{color:var(--suave);font-size:14px}
 ol li{margin-bottom:6px}
+.grandes{margin:14px 0 6px}
+.btn.big{font-size:20px;padding:18px 26px;margin:6px 10px 6px 0}
+.btn.wa{background:#128C4A;color:#fff}
+.errbox{background:#FDECEA;color:#B3261E;border:3px solid #B3261E;border-radius:10px;padding:14px;font-size:18px;font-weight:700;margin:10px 0}
+.errbox[hidden],.resultado[hidden]{display:none}
+.grande{font-size:19px;font-weight:700;padding:16px;border-radius:10px;margin:10px 0}
+.ok-box{background:#E6F4EA;color:#14532D;border:3px solid #1E7A46}
+.aviso-box{background:#FFF4D6;color:#6B4500;border:3px solid #E0A100}
+.resultado{border-top:2px solid var(--linea);margin-top:14px;padding-top:6px}
+.rem{border:1px solid var(--linea);border-radius:10px;padding:10px;margin:8px 0}
 </style>
 </head>
 <body>
@@ -48,18 +58,25 @@ ol li{margin-bottom:6px}
     <input type="file" id="pdfs" accept="application/pdf,.pdf,.xlsx,.xls,.csv,.xml,.html,.htm" multiple>
     <div id="lista"></div>
   </div>
-  <div class="card">
-    <h2>3 · Generar y enviar</h2>
-    <button class="btn out" id="btnCarpeta">📁 Elegir carpeta de Drive (02_Para_Recibo)</button> <span class="hint" id="carpetaNom">Opcional. Sin carpeta, el archivo se descarga normal.</span><br>
-    <button class="btn pri" id="btnCifrar" disabled>🔒 Generar archivos para el recibo</button>
-    <button class="btn out" id="btnWa" disabled>💬 Abrir WhatsApp Web</button>
-    <button class="btn out" id="btnXlsx" disabled>📊 Descargar Excel</button>
+  <div class="card" id="sec3">
+    <h2>3 · Descargar o enviar</h2>
+    <button class="btn out" id="btnCarpeta">📁 Elegir carpeta de Drive (02_Para_Recibo)</button> <span class="hint" id="carpetaNom">Opcional. Sin carpeta, el archivo se descarga normal.</span>
+    <div class="grandes">
+      <button class="btn big pri" id="btnDescargar" disabled>⬇ DESCARGAR archivo para compartir</button>
+      <button class="btn big wa" id="btnEnviar" disabled>💬 ENVIAR por WhatsApp</button>
+    </div>
+    <div id="errBox" class="errbox" role="alert" hidden></div>
     <p class="hint" id="estado">Elija al menos una remisión (PDF o Excel) que cuadre con su total.</p>
-    <div id="mensajes"></div>
+    <div id="resultado" class="resultado" hidden>
+      <div id="avisos"></div>
+      <div id="tarjetas"></div>
+      <p class="hint">Otras opciones:</p>
+      <button class="btn out" id="btnXlsx" disabled>📊 Descargar Excel</button>
+    </div>
     <ol class="hint">
-      <li>Opción 1: pulse <b>Enviar por WhatsApp</b> en la tarjeta (enlace directo al chat del recibo).</li>
-      <li>Opción 2: pulse <b>Descargar archivo .opsflow</b> y mándelo como adjunto por WhatsApp o Drive.</li>
-      <li>En el celular: toque el enlace, o en OpsFlow use <b>Cargar archivo .opsflow</b> y elija el archivo recibido.</li>
+      <li>Elija las remisiones (paso 2) y revise el centro. El nombre es opcional.</li>
+      <li>Pulse <b>DESCARGAR archivo para compartir</b> (se guarda el .opsflow en Descargas, Ctrl+J) o <b>ENVIAR por WhatsApp</b> (abre WhatsApp con el mensaje y el enlace).</li>
+      <li>Si descargó el archivo, adjúntelo en el chat de WhatsApp del recibo. En el celular toque el enlace, o en OpsFlow use <b>Cargar archivo .opsflow</b>.</li>
     </ol>
   </div>
   <p class="hint">Página pública: <b>https://ppmesaqu06-oss.github.io/inventario-alpina.2/preparador.html</b> · Funciona sin internet una vez abierta: nada sale de su PC salvo lo que usted envíe.</p>
@@ -611,69 +628,64 @@ if(typeof module!=="undefined" && module.exports) module.exports=API;
 var C=window.CONC, leidas=[], mensajes=[];
 var LIMITE_ENLACE=6000;
 var carpeta=null;
-/* Guarda en la carpeta elegida (si hay). Sin carpeta no hace nada: la descarga la inicia el usuario con su botón. */
 function guardarEnCarpeta(txt, nombre){
   if(!carpeta) return Promise.resolve(false);
   return carpeta.getFileHandle(nombre,{create:true}).then(function(h){ return h.createWritable(); })
     .then(function(w){ return w.write(txt).then(function(){ return w.close(); }); })
     .then(function(){ return true; }, function(){ return false; });
 }
-function descargarMensaje(m){
-  bajar(m.txt, m.nombre);
-  return guardarEnCarpeta(m.txt, m.nombre);
-}
-function avisoDescarga(i, enCarpeta){
-  var el=document.getElementById("aviso-"+i); if(!el) return;
-  el.innerHTML='<span class="ok">✓ Archivo generado: '+esc(mensajes[i].nombre)+' (revise su carpeta Descargas'+(enCarpeta?' y la carpeta elegida':'')+'). Envíelo como adjunto por WhatsApp o Drive.</span>';
-}
-function bajarUno(i){ return descargarMensaje(mensajes[i]).then(function(c){ avisoDescarga(i,c); }); }
-function bajarTodos(){
-  var k=0;
-  (function sig(){ if(k>=mensajes.length) return; var i=k++; bajarUno(i).then(function(){ setTimeout(sig,400); }); })();
-}
-function enlaceWa(m){ return "https://wa.me/?text="+encodeURIComponent(m.msg); }
-/* m = {msg, txt, nombre, largo}: msg es el texto del chat; si el enlace es demasiado largo, msg NO lleva enlace y el archivo .opsflow va como adjunto */
+function linkWaApp(m){ return "whatsapp://send?text="+encodeURIComponent(m.msg); }
+function linkWaWeb(m){ return "https://web.whatsapp.com/send?text="+encodeURIComponent(m.msg); }
+function linkWaMe(m){ return "https://wa.me/?text="+encodeURIComponent(m.msg); }
+/* m = {msg, txt, nombre, largo}: si el enlace es demasiado largo, msg NO lleva enlace y el .opsflow va como adjunto */
 function armarMensaje(txt, nombre){
   var largo=C.enlaceRemision(txt).length>LIMITE_ENLACE, full=C.mensajeEnlace(txt);
   return {txt:txt, nombre:nombre, largo:largo,
     msg: largo ? full.split("\n")[0]+"\nAbra el archivo adjunto (.opsflow) con OpsFlow: en el celular, «Compartir/Abrir con» OpsFlow o «Cargar archivo .opsflow»." : full};
-}
-function pintarMensajes(){
-  var cab = mensajes.length>1 ? '<button class="btn pri" data-bajartodos="1">⬇ Descargar todos los .opsflow ('+mensajes.length+')</button>' : '';
-  $("mensajes").innerHTML=cab+mensajes.map(function(m,i){
-    var puedeArch=puedeCompartirArchivo(m);
-    return '<div class="card" style="margin-top:10px"><b>Remisión '+(i+1)+' · archivo: '+esc(m.nombre)+'</b>'+
-      (m.largo?'<p class="aviso">El enlace es demasiado largo (más de '+LIMITE_ENLACE+' caracteres) y WhatsApp podría cortarlo. Use «Descargar archivo .opsflow» (A) o «Compartir archivo» (C) en lugar del enlace.</p>':'')+
-      '<textarea readonly rows="4" style="width:100%;margin-top:6px;font-size:13px">'+esc(m.msg)+'</textarea>'+
-      '<button class="btn pri" data-bajar="'+i+'">⬇ Descargar archivo .opsflow</button>'+
-      '<button class="btn pri" data-wam="'+i+'">💬 Enviar por WhatsApp</button>'+
-      '<button class="btn pri" data-compartir="'+i+'"'+(puedeArch?'':' disabled')+'>📤 Compartir archivo</button>'+
-      '<button class="btn out" data-copiar="'+i+'">📋 Copiar mensaje</button>'+
-      '<button class="btn out" data-wa="'+i+'">🖥 WhatsApp Web</button>'+
-      (puedeArch?'':'<p class="hint">Compartir archivo no está disponible en este navegador: use «Descargar archivo .opsflow» y adjúntelo en WhatsApp.</p>')+
-      '<p id="aviso-'+i+'"></p></div>';
-  }).join("");
 }
 function puedeCompartirArchivo(m){
   try{ return !!(navigator.share && navigator.canShare && typeof File==="function" && navigator.canShare({files:[new File([m.txt], m.nombre, {type:"text/plain"})]})); }catch(e){ return false; }
 }
 function compartir(m, btn){
   var arch=new File([m.txt], m.nombre, {type:"text/plain"});
-  navigator.share({files:[arch], text:m.msg, title:"Remisión OpsFlow"}).catch(function(e){ if(e && e.name!=="AbortError") btn.textContent="No se pudo compartir: use Descargar archivo"; });
+  navigator.share({files:[arch], text:m.msg, title:"Remisión OpsFlow"}).catch(function(e){ if(e && e.name!=="AbortError") btn.textContent="No se pudo compartir: use Descargar"; });
 }
-function enviarWa(m, t){
-  if(m.largo){ var p=t.parentNode.querySelector("p.aviso"); if(p) p.style.fontWeight="bold"; t.textContent="⚠ Enlace muy largo: use Descargar (A) o Compartir (C)"; return; }
-  window.open(enlaceWa(m),"_blank","noopener");
+/* Abre la app de escritorio de WhatsApp (protocolo whatsapp://). Si no está instalada no pasa nada: quedan los botones manuales. */
+function abrirApp(m){
+  var a=document.createElement("a"); a.href=linkWaApp(m); a.style.display="none";
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ if(a.parentNode) a.parentNode.removeChild(a); },1500);
 }
+function pintarResultado(aviso){
+  var puedeAlguno=false;
+  var tarj=mensajes.map(function(m,i){
+    var puedeArch=puedeCompartirArchivo(m); puedeAlguno=puedeAlguno||puedeArch;
+    return '<div class="rem"><b>Remisión '+(i+1)+' de '+mensajes.length+' · '+esc(m.nombre)+'</b>'+
+      (m.largo?'<p class="aviso">El enlace es demasiado largo: envíe el archivo .opsflow como adjunto.</p>':
+        '<div><button class="btn out" data-wa="'+i+'">🖥 WhatsApp Web</button><button class="btn out" data-wame="'+i+'">📱 wa.me</button><button class="btn out" data-copiar="'+i+'">📋 Copiar mensaje</button></div>')+
+      '<div><button class="btn out" data-bajar="'+i+'">⬇ Descargar de nuevo</button>'+
+      '<button class="btn out" data-compartir="'+i+'"'+(puedeArch?'':' disabled')+'>📤 Compartir archivo</button></div>'+
+      '<textarea readonly rows="3" style="width:100%;font-size:13px">'+esc(m.msg)+'</textarea></div>';
+  }).join("");
+  $("avisos").innerHTML=aviso;
+  $("tarjetas").innerHTML=tarj+(puedeAlguno?'':'<p class="hint">«Compartir archivo» no está disponible en este navegador.</p>');
+  $("resultado").hidden=false;
+  try{ $("resultado").scrollIntoView({behavior:"smooth",block:"start"}); }catch(e){ $("resultado").scrollIntoView(); }
+}
+function errorVisible(txt, campo){
+  var b=$("errBox"); b.textContent="⚠ "+txt; b.hidden=false;
+  if(campo){ campo.focus(); }
+  try{ b.scrollIntoView({block:"center"}); }catch(e){}
+}
+function limpiarError(){ $("errBox").hidden=true; $("errBox").textContent=""; }
 document.addEventListener("click",function(e){
   var t=e.target; if(!t.getAttribute) return;
-  var ci=t.getAttribute("data-copiar"), wi=t.getAttribute("data-wa"), wm=t.getAttribute("data-wam"), cp=t.getAttribute("data-compartir");
-  if(t.getAttribute("data-bajar")!==null) bajarUno(+t.getAttribute("data-bajar"));
-  if(t.getAttribute("data-bajartodos")!==null) bajarTodos();
+  var ci=t.getAttribute("data-copiar"), wi=t.getAttribute("data-wa"), wm=t.getAttribute("data-wame"), cp=t.getAttribute("data-compartir"), bj=t.getAttribute("data-bajar");
+  if(bj!==null){ var m0=mensajes[+bj]; bajar(m0.txt, m0.nombre); guardarEnCarpeta(m0.txt, m0.nombre); }
   if(cp!==null && !t.disabled) compartir(mensajes[+cp], t);
-  if(wm!==null) enviarWa(mensajes[+wm], t);
-  if(ci!==null){ var m=mensajes[+ci].msg; (navigator.clipboard?navigator.clipboard.writeText(m):Promise.reject()).then(function(){ t.textContent="✓ Copiado: péguelo en el chat del recibo"; },function(){ var a=t.parentNode.querySelector("textarea"); a.select(); document.execCommand("copy"); t.textContent="✓ Copiado"; }); }
-  if(wi!==null) window.open("https://web.whatsapp.com/send?text="+encodeURIComponent(mensajes[+wi].msg),"_blank","noopener");
+  if(wm!==null) window.open(linkWaMe(mensajes[+wm]),"_blank","noopener");
+  if(ci!==null){ var m=mensajes[+ci].msg; (navigator.clipboard?navigator.clipboard.writeText(m):Promise.reject()).then(function(){ t.textContent="✓ Copiado: péguelo en el chat del recibo"; },function(){ var a=t.parentNode.parentNode.querySelector("textarea"); a.select(); document.execCommand("copy"); t.textContent="✓ Copiado"; }); }
+  if(wi!==null) window.open(linkWaWeb(mensajes[+wi]),"_blank","noopener");
 });
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
@@ -707,10 +719,10 @@ function pintar(){
   });
   $("lista").innerHTML = leidas.length ? h+'</table>' : "";
   var buenas=leidas.filter(function(R){ return R.ok && R.cuadraControl!==false; });
-  $("btnCifrar").disabled = !buenas.length;
+  $("btnDescargar").disabled = !buenas.length; $("btnEnviar").disabled = !buenas.length; limpiarError();
   $("btnXlsx").disabled = !leidas.some(function(R){ return R.ok; });
   if(!$("centro").value && buenas.length && buenas[0].centro) $("centro").value=buenas[0].centro;
-  $("estado").textContent = buenas.length ? buenas.length+" remisión(es) lista(s) para generar." : "Elija al menos una remisión (PDF o Excel) que cuadre con su total.";
+  $("estado").textContent = buenas.length ? buenas.length+" remisión(es) lista(s): pulse uno de los botones grandes." : "Elija al menos una remisión (PDF o Excel) que cuadre con su total.";
 }
 $("pdfs").addEventListener("change",function(e){
   var fs=[].slice.call(e.target.files||[]);
@@ -722,22 +734,67 @@ function bajar(texto, nombre){
   a.href=u; a.download=nombre; document.body.appendChild(a); a.click();
   setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(u); },1500);
 }
-$("btnCifrar").addEventListener("click",function(){
-  var quien=$("quien").value.trim();
-  if(!quien){ $("estado").textContent="Escriba su nombre antes de generar."; $("quien").focus(); return; }
+function listas(){ return leidas.filter(function(R){ return R.ok && R.cuadraControl!==false; }); }
+/* Valida y devuelve {quien,centro,buenas} o null (con mensaje ROJO visible). El nombre es opcional. */
+function validar(){
+  limpiarError();
+  var buenas=listas();
+  if(!buenas.length){ errorVisible("Primero elija al menos una remisión (paso 2) que cuadre con su total.", $("pdfs")); return null; }
+  var quien=$("quien").value.trim()||"Preparador";
   var centro=$("centro").value.trim().replace(/^C/i,"");
-  if(!/^\d{3,5}$/.test(centro)){ $("estado").textContent="Revise el centro (ej. 4803)."; $("centro").focus(); return; }
-  var buenas=leidas.filter(function(R){ return R.ok && R.cuadraControl!==false; });
+  if(!/^\d{3,5}$/.test(centro)){ errorVisible("Falta el centro que recibe (ej. 4803). Escríbalo en el paso 1.", $("centro")); return null; }
   var distinto=buenas.filter(function(R){ return R.centro && R.centro!==centro; });
-  if(distinto.length && !confirm("Hay remisiones de otro centro ("+distinto.map(function(R){ return R.centro; }).join(", ")+"). ¿Generarlas para el centro "+centro+" igual?")) return;
-  $("btnCifrar").disabled=true; $("estado").textContent="Generando…"; mensajes=[]; $("mensajes").innerHTML="";
-  var i=0;
-  (function sig(){
-    if(i>=buenas.length){ $("estado").innerHTML='<span class="ok">✓ '+buenas.length+' remisión(es) lista(s).</span> Use los botones de cada tarjeta: enviar por WhatsApp o descargar el archivo .opsflow (nada se ha descargado todavía).'; $("btnCifrar").disabled=false; $("btnWa").disabled=false; pintarMensajes(); return; }
-    var R=buenas[i++], rem={lineas:R.lineas, remisiones:R.remisiones, centro:centro, fecha:R.fecha, almacen:R.almacen, totalControl:R.totalControl};
-    C.cifrarRemision(window.crypto, rem, quien).then(function(txt){ mensajes.push(armarMensaje(txt, C.nombreCifrado(rem))); setTimeout(sig,50); },
-      function(e){ $("estado").innerHTML='<span class="mal">No se pudo generar: '+esc(e&&e.message||e)+'</span>'; $("btnCifrar").disabled=false; });
-  })();
+  if(distinto.length && !confirm("Hay remisiones de otro centro ("+distinto.map(function(R){ return R.centro; }).join(", ")+"). ¿Generarlas para el centro "+centro+" igual?")) return null;
+  return {quien:quien, centro:centro, buenas:buenas};
+}
+function generar(v){
+  mensajes=[]; var i=0;
+  return new Promise(function(ok,mal){
+    (function sig(){
+      if(i>=v.buenas.length) return ok(mensajes);
+      var R=v.buenas[i++], rem={lineas:R.lineas, remisiones:R.remisiones, centro:v.centro, fecha:R.fecha, almacen:R.almacen, totalControl:R.totalControl};
+      C.cifrarRemision(window.crypto, rem, v.quien).then(function(txt){ mensajes.push(armarMensaje(txt, C.nombreCifrado(rem))); setTimeout(sig,0); }, mal);
+    })();
+  });
+}
+function accion(fn){
+  var v=validar(); if(!v) return;
+  $("btnDescargar").disabled=true; $("btnEnviar").disabled=true; $("estado").textContent="Preparando…";
+  generar(v).then(fn).then(function(){ $("estado").textContent=""; },
+    function(e){ errorVisible("No se pudo generar: "+(e&&e.message||e)); $("estado").textContent=""; })
+    .then(function(){ $("btnDescargar").disabled=false; $("btnEnviar").disabled=false; });
+}
+function descargarTodos(){
+  var k=0, enCarpeta=false;
+  return new Promise(function(ok){
+    (function sig(){
+      if(k>=mensajes.length) return ok(enCarpeta);
+      var m=mensajes[k++]; bajar(m.txt, m.nombre);
+      guardarEnCarpeta(m.txt, m.nombre).then(function(c){ enCarpeta=enCarpeta||c; setTimeout(sig,400); });
+    })();
+  });
+}
+function nombresTxt(){ return mensajes.map(function(m){ return esc(m.nombre); }).join(", "); }
+$("btnDescargar").addEventListener("click",function(){
+  accion(function(){
+    return descargarTodos().then(function(enCarpeta){
+      pintarResultado('<div class="grande ok-box">✓ Archivo descargado: '+nombresTxt()+'.<br>Búsquelo en Descargas (Ctrl+J) y envíelo por WhatsApp como adjunto.'+(enCarpeta?'<br>También se guardó en la carpeta elegida.':'')+'</div>');
+    });
+  });
+});
+$("btnEnviar").addEventListener("click",function(){
+  accion(function(){
+    var hayLargo=mensajes.some(function(m){ return m.largo; });
+    var abierto=false, m0=mensajes[0];
+    if(!m0.largo){ abrirApp(m0); abierto=true; }
+    var p=hayLargo ? descargarTodos() : Promise.resolve(false);
+    return p.then(function(){
+      var h='';
+      if(abierto) h+='<div class="grande ok-box">✓ Se intentó abrir WhatsApp de escritorio con el mensaje'+(mensajes.length>1?' de la remisión 1 (use los botones de abajo para las demás)':'')+'. Si no se abrió o no tiene la aplicación, use <b>WhatsApp Web</b> o <b>wa.me</b> aquí abajo, o <b>Copiar mensaje</b> y péguelo en el chat.</div>';
+      if(hayLargo) h+='<div class="grande aviso-box">⚠ Es grande: envíelo como adjunto. Se descargó el archivo '+nombresTxt()+' (búsquelo en Descargas, Ctrl+J) y adjúntelo en WhatsApp.</div>';
+      pintarResultado(h);
+    });
+  });
 });
 $("btnCarpeta").addEventListener("click",function(){
   if(!window.showDirectoryPicker){ $("carpetaNom").textContent="Este navegador no puede: use Chrome en el PC. El archivo se descarga."; return; }
@@ -762,7 +819,6 @@ $("btnXlsx").addEventListener("click",function(){
   a.href=u; a.download=ok.length===1?X.nombreExcel(ok[0]):"Remisiones_"+ok.length+".xlsx"; document.body.appendChild(a); a.click();
   setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(u); },1500);
 });
-$("btnWa").addEventListener("click",function(){ window.open("https://web.whatsapp.com/","_blank","noopener"); });
 })();
 </script>
 </body>

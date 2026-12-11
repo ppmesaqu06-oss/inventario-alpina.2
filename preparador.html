@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Preparador de remisiones · OpsFlow</title>
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--azul:#0000B9;--azul2:#0A1466;--tinta:#14213D;--suave:#4A5568;--papel:#F6F7FB;--linea:#D3D8E8;--ok:#1E7A46;--mal:#B3261E;--aviso:#8A5A00}
+*{box-sizing:border-box}
+body{margin:0;background:var(--papel);color:var(--tinta);font:16px/1.45 Arial,Helvetica,sans-serif}
+header{background:var(--azul);color:#fff;padding:18px 24px}
+header h1{margin:0;font-size:22px}
+header p{margin:4px 0 0;color:#D5DBF5;font-size:14px}
+main{max-width:980px;margin:0 auto;padding:20px 16px 60px}
+.card{background:#fff;border:1px solid var(--linea);border-radius:14px;padding:18px;margin-bottom:16px}
+h2{margin:0 0 10px;font-size:18px;color:var(--azul)}
+label{display:block;font-weight:700;margin:10px 0 4px}
+input[type=text]{width:100%;max-width:420px;padding:10px;border:1px solid var(--linea);border-radius:8px;font-size:16px}
+.btn{display:inline-block;border:0;border-radius:10px;padding:12px 18px;font-size:16px;font-weight:700;cursor:pointer;margin:6px 6px 0 0}
+.pri{background:var(--azul);color:#fff}.out{background:#fff;color:var(--azul);border:2px solid var(--azul)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn:focus-visible{outline:3px solid #F2A900;outline-offset:2px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+th,td{border:1px solid var(--linea);padding:6px 8px;text-align:left}
+th{background:var(--azul2);color:#fff}
+.ok{color:var(--ok);font-weight:700}.mal{color:var(--mal);font-weight:700}.aviso{color:var(--aviso);font-weight:700}
+.hint{color:var(--suave);font-size:14px}
+ol li{margin-bottom:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Preparador de remisiones · Recibo Remolque Traslado</h1>
+  <p>OpsFlow Alpina · se usa en el PC (Chrome). Lee el PDF de remisión de SAP y genera el archivo cifrado / enlace para WhatsApp (sin cantidades a la vista en el celular) y el Excel de la remisión.</p>
+</header>
+<main>
+  <div class="card">
+    <h2>1 · Quién prepara</h2>
+    <label for="quien">Su nombre (queda registrado en el archivo)</label>
+    <input type="text" id="quien" autocomplete="name" placeholder="Ej: Laura Gómez">
+    <label for="centro">Centro que recibe</label>
+    <input type="text" id="centro" inputmode="numeric" placeholder="Se toma del PDF (ej. 4803)">
+  </div>
+  <div class="card">
+    <h2>2 · Elegir las remisiones (PDF o Excel)</h2>
+    <p class="hint">Tómelos de la carpeta de Drive <b>01_PDF_SAP</b>. Acepta <b>PDF</b> de SAP o <b>Excel</b> (.xlsx, .xls exportado como tabla, .csv), también mezclados y varios a la vez. Si el Excel no trae el centro, escríbalo arriba; si no trae el número de remisión, se toma del nombre del archivo.</p>
+    <input type="file" id="pdfs" accept="application/pdf,.pdf,.xlsx,.xls,.csv,.xml,.html,.htm" multiple>
+    <div id="lista"></div>
+  </div>
+  <div class="card">
+    <h2>3 · Generar y enviar</h2>
+    <button class="btn out" id="btnCarpeta">📁 Elegir carpeta de Drive (02_Para_Recibo)</button> <span class="hint" id="carpetaNom">Sin carpeta: el archivo se descarga.</span><br>
+    <button class="btn pri" id="btnCifrar" disabled>🔒 Generar archivos para el recibo</button>
+    <button class="btn out" id="btnWa" disabled>💬 Abrir WhatsApp Web</button>
+    <button class="btn out" id="btnXlsx" disabled>📊 Descargar Excel</button>
+    <p class="hint" id="estado">Elija al menos una remisión (PDF o Excel) que cuadre con su total.</p>
+    <div id="mensajes"></div>
+    <ol class="hint">
+      <li>Envíe el <b>mensaje con el enlace</b> al chat del celular del recibo («Enviar con WhatsApp Web» o copiar y pegar).</li>
+      <li>En el celular: <b>tocar el enlace</b> → se abre OpsFlow con la remisión. Funciona con WhatsApp normal o duplicada.</li>
+      <li>Sin WhatsApp: el archivo <b>.opsflow</b> queda en la carpeta de Drive elegida. En el celular, en OpsFlow toque <b>Cargar archivo .opsflow</b> y elíjalo desde Drive.</li>
+    </ol>
+  </div>
+  <p class="hint">Página pública: <b>https://ppmesaqu06-oss.github.io/inventario-alpina.2/preparador.html</b> · Funciona sin internet una vez abierta: nada sale de su PC salvo lo que usted envíe.</p>
+</main>
+<script>/* ==========================================================================
+   CONCILIACIÓN CON CONTEO CIEGO · Recibo Remolque Traslado (proceso 1) · 29/11/2026
+   --------------------------------------------------------------------------
+   Remisión(es) de SAP contra el conteo físico en ciego:
+   - Se agrupa por PRODUCTO sumando cantidades (SAP fracciona por lote).
+   - Varias remisiones de un mismo pedido se suman antes de cruzar.
+   - Diferencia = Recibido − Remisión  (− faltante · + sobrante · 0 OK).
+   - |Diferencia| ≥ 1 → novedad: bloquea el cierre y pide RECONTEO CIEGO.
+     0 < |Diferencia| < 1 en productos al peso (KG) → ajuste de báscula: no bloquea.
+   - CONTEO CIEGO: lo que va a la pantalla de bodega (payloadCiego) solo lleva
+     producto, descripción y unidad: nunca la cantidad de la remisión ni la
+     diferencia.
+   Funciones puras (sin pantalla ni almacenamiento): se prueban en node.
+   ========================================================================== */
+(function(){
+"use strict";
+
+var UMBRAL = 1.0;
+
+function num(v){
+  if(typeof v==="number") return isFinite(v)?v:0;
+  var s=String(v==null?"":v).trim().replace(/\s/g,"");
+  if(!s) return 0;
+  if(/,\d{1,3}$/.test(s) && s.indexOf(".")>=0 && s.lastIndexOf(",")>s.lastIndexOf(".")) s=s.replace(/\./g,"").replace(",",".");
+  else if(/^\d{1,3}(\.\d{3})+$/.test(s)) s=s.replace(/\./g,"");
+  else if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s=s.replace(/,/g,"");
+  else s=s.replace(",",".");
+  var n=parseFloat(s); return isFinite(n)?n:0;
+}
+function r3(v){ return Math.round(v*1000)/1000; }
+function prod(v){ return String(v==null?"":v).trim().replace(/[.,]0+$/,"").replace(/^0+(?=\d)/,""); }
+function norm(h){ return String(h||"").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Z0-9]+/g," ").trim(); }
+
+var COLS = {
+  prod: /^(PRODUCTO|MATERIAL|MATNR|SKU|CODIGO|COD MATERIAL|ARTICULO)$/,
+  desc: /^(DESCRIPCION|DESCRIPCION PRODUCTO|DESCRIPCION DE PRODUCTO|TEXTO BREVE|MAKTX|DENOMINACION)/,
+  lote: /^(LOTE|CHARG)$/,
+  fven: /(VENC|CADUC|FECHA VENC)/,
+  cant: /^(CANTIDAD|CANTIDAD ENVIADA|CTD|CTD ENTREGA|LFIMG|CANT)/,
+  um:   /^(UNIDAD|UM|UMB|UN MEDIDA|UNIDAD MEDIDA|VRKME|MEINS)$/,
+  rem:  /^(REMISION|ENTREGA|DOCUMENTO|N REMISION|NO REMISION|VBELN|DELIVERY)/
+};
+/* Lee la tabla de una remisión exportada de SAP. remDefecto: número si la tabla no lo trae. */
+function leerRemision(grid, remDefecto){
+  grid = grid || [];
+  for(var r=0; r<Math.min(grid.length,20); r++){
+    var ix={}, fila=grid[r]||[];
+    fila.forEach(function(h,k){ var t=norm(h); Object.keys(COLS).forEach(function(c){ if(ix[c]===undefined && COLS[c].test(t)) ix[c]=k; }); });
+    if(ix.prod===undefined || ix.cant===undefined) continue;
+    var lineas=[];
+    for(var i=r+1;i<grid.length;i++){
+      var g=grid[i]||[], p=prod(g[ix.prod]);
+      if(!/^\d{2,18}$/.test(p)) continue;                                 /* totales, títulos y vacíos fuera */
+      var cant=num(g[ix.cant]); if(!(cant>0)) continue;
+      lineas.push({ rem: ix.rem!==undefined ? (prod(g[ix.rem])||String(remDefecto||"")) : String(remDefecto||""),
+        prod:p, desc: ix.desc!==undefined ? String(g[ix.desc]||"").trim() : "",
+        lote: ix.lote!==undefined ? String(g[ix.lote]||"").trim() : "",
+        fven: ix.fven!==undefined ? String(g[ix.fven]||"").trim() : "",
+        cant: r3(cant), um: ix.um!==undefined ? (String(g[ix.um]||"").trim().toUpperCase()||"UN") : "UN" });
+    }
+    return {ok:lineas.length>0, lineas:lineas, remisiones:unicos(lineas.map(function(l){ return l.rem; }).filter(Boolean)),
+            total:r3(lineas.reduce(function(s,l){ return s+l.cant; },0))};
+  }
+  return {ok:false, lineas:[], remisiones:[], total:0, error:"No se encontraron las columnas Producto y Cantidad"};
+}
+function unicos(a){ var v={}, o=[]; a.forEach(function(x){ if(!v[x]){ v[x]=1; o.push(x); } }); return o; }
+function agrupar(lineas, campo){
+  var m={}; (lineas||[]).forEach(function(l){ var p=prod(l.prod||l.sku); if(!p) return; m[p]=r3((m[p]||0)+num(l[campo])); });
+  return m;
+}
+/* Un dígito distinto (error típico al digitar o leer): 10345 ↔ 10348 */
+function unDigito(a,b){
+  if(a.length!==b.length) return false;
+  var d=0; for(var i=0;i<a.length;i++) if(a[i]!==b[i]) d++;
+  return d===1;
+}
+/* Cruce por producto. recibo = [{sku, desc, qty, umb}] */
+function cruzar(remLineas, recibo, umbral){
+  umbral = umbral==null ? UMBRAL : umbral;
+  var rem=agrupar(remLineas,"cant"), rec=agrupar((recibo||[]).map(function(l){ return {prod:l.sku, qty:l.qty}; }),"qty");
+  var info={};
+  (remLineas||[]).forEach(function(l){ var p=prod(l.prod); if(!info[p]) info[p]={desc:l.desc, um:l.um||"UN"}; });
+  (recibo||[]).forEach(function(l){ var p=prod(l.sku); if(!info[p]) info[p]={desc:l.desc||"", um:(l.umb||"UN").toUpperCase()}; });
+  var todos=unicos(Object.keys(rem).concat(Object.keys(rec)));
+  var filas=todos.map(function(p){
+    var cr=rem[p]||0, cc=rec[p]||0, d=r3(cc-cr), a=Math.abs(d), kg=info[p].um==="KG";
+    var estado = d===0 ? "OK" : (d<0 ? "Faltante" : "Sobrante");
+    var clasif = d===0 ? "Sin novedad" : (a>=umbral || !kg ? "Mayor impacto (>=1)" : "Ajuste decimal (<1)");
+    return {prod:p, desc:info[p].desc, um:info[p].um, remision:cr, recibido:cc, dif:d, abs:a,
+            estado:estado, clasif:clasif, enRemision:rem[p]!==undefined, critica:d!==0 && clasif==="Mayor impacto (>=1)"};
+  });
+  /* Producto contado que no está en la remisión pero difiere en un dígito de uno faltante: sugerencia */
+  filas.forEach(function(f){
+    if(f.enRemision) return;
+    var cand=filas.filter(function(g){ return g.enRemision && g.dif<0 && unDigito(g.prod,f.prod); });
+    if(cand.length===1) f.sugerido=cand[0].prod;
+  });
+  filas.sort(function(a,b){ return b.abs-a.abs || (a.prod<b.prod?-1:1); });
+  return filas;
+}
+function decidir(filas){
+  var nov=(filas||[]).filter(function(f){ return f.critica; });
+  return {estado: nov.length ? "PENDIENTE_RECONTEO" : "CERRADO", novedades:nov};
+}
+/* Lo único que ve la bodega al recontar (conteo ciego) */
+function payloadCiego(novedades){
+  return (novedades||[]).map(function(f){ return {prod:f.prod, desc:f.desc, um:f.um}; });
+}
+/* Cierre con el reconteo: reconteo = {prod: cantidad}; sin dato → pendiente */
+function cierreFinal(filas, reconteo){
+  reconteo = reconteo || {};
+  return (filas||[]).map(function(f){
+    var tiene = f.critica && reconteo[f.prod]!==undefined && reconteo[f.prod]!=="" && reconteo[f.prod]!==null;
+    var val = tiene ? r3(num(reconteo[f.prod])) : f.recibido;
+    var d = r3(val - f.remision);
+    var est = f.critica && !tiene ? "Pendiente reconteo" : (d===0 ? "Conciliado OK" : (d<0 ? "Faltante confirmado" : "Sobrante confirmado"));
+    if(!f.critica) est = f.dif===0 ? "Conciliado OK" : (f.clasif==="Ajuste decimal (<1)" ? "Ajuste decimal" : est);
+    var o={}; Object.keys(f).forEach(function(k){ o[k]=f[k]; });
+    o.reconteo = tiene ? r3(num(reconteo[f.prod])) : null; o.validado=val; o.difFinal=d; o.estadoFinal=est;
+    return o;
+  });
+}
+function faltanReconteos(final){ return (final||[]).filter(function(f){ return f.estadoFinal==="Pendiente reconteo"; }).length; }
+/* Nombre único, sin -v2 / -v3 */
+function nombreArchivo(o){
+  var rem=(o.remisiones||[]).join("-")||"SIN-REM", f=String(o.fecha||"").replace(/-/g,"");
+  return "Conciliacion_"+(o.pedido?"PED-"+o.pedido+"_":"")+"REM-"+rem+"_"+f+"_"+(o.estado||"CERRADO")+".xlsx";
+}
+function resumen(final){
+  var f=final||[];
+  return { total:f.length,
+    ok:f.filter(function(x){ return x.difFinal===0; }).length,
+    novedades:f.filter(function(x){ return x.critica; }).length,
+    ajustes:f.filter(function(x){ return x.estadoFinal==="Ajuste decimal"; }).length,
+    faltantes:f.filter(function(x){ return x.estadoFinal==="Faltante confirmado"; }).length,
+    sobrantes:f.filter(function(x){ return x.estadoFinal==="Sobrante confirmado"; }).length };
+}
+function textoCorreo(o){
+  var R=resumen(o.final), ref=o.pedido ? "Pedido "+o.pedido+" / Remisiones "+(o.remisiones||[]).join(" / ") : "Remisión No. "+(o.remisiones||[]).join(" / ");
+  return { asunto:"Soporte de Conciliación Cerrada - "+ref+" ("+(o.centro||"")+")",
+    cuerpo:["Cordial saludo,","","Se informa el cierre de conciliación de la recepción física en "+(o.centro||"")+" para "+ref+".","",
+      "Resumen de cierre:",
+      "- Total referencias conciliadas: "+R.total,
+      "- Referencias exactas (OK): "+R.ok,
+      "- Novedades de mayor impacto (>= 1 UN/KG): "+R.novedades+" (faltantes confirmados: "+R.faltantes+", sobrantes confirmados: "+R.sobrantes+")",
+      "- Ajustes decimales por peso (< 1 KG): "+R.ajustes,"",
+      "Se adjunta el libro soporte ("+o.archivo+") con la comparación, el reconteo validado y la transcripción de las remisiones.",
+      (o.auditor?"Reconteo validado por: "+o.auditor:""),"","Generado por OpsFlow Alpina."].filter(function(x,i,a){ return x!=="" || a[i-1]!==""; }).join("\n") };
+}
+
+/* ---------------- PDF de la remisión (el que llega por WhatsApp) ----------------
+   El PDF de SAP trae texto real (letra Courier) en bloques «x y Td <hex> Tj».
+   Se juntan los bloques de una misma altura en renglones y de ahí se leen las
+   líneas de producto. inflar(bytes) → Promise<bytes> descomprime un bloque
+   (FlateDecode) cuando viene comprimido; en el celular lo da el navegador.   */
+function latin1(u8){ var s=""; for(var i=0;i<u8.length;i+=8192) s+=String.fromCharCode.apply(null, Array.prototype.slice.call(u8.subarray(i,i+8192))); return s; }
+function deHex(h){ var s=""; h=h.replace(/\s+/g,""); for(var i=0;i+1<h.length;i+=2) s+=String.fromCharCode(parseInt(h.substr(i,2),16)); return s; }
+function deLiteral(t){ return t.replace(/\\([nrtbf()\\]|[0-7]{1,3})/g,function(m,c){ var e={n:"\n",r:"\r",t:"\t",b:"\b",f:"\f","(":"(",")":")","\\":"\\"}; return e[c]!==undefined?e[c]:String.fromCharCode(parseInt(c,8)); }); }
+function bloquesPdf(contenido){
+  var out=[], re=/BT([\s\S]*?)ET/g, m;
+  while((m=re.exec(contenido))){
+    var b=m[1], pos=b.match(/(-?[\d.]+)\s+(-?[\d.]+)\s+T[dm]/), tm=b.match(/[\d.\-]+\s+[\d.\-]+\s+[\d.\-]+\s+[\d.\-]+\s+(-?[\d.]+)\s+(-?[\d.]+)\s+Tm/);
+    var x=tm?+tm[1]:(pos?+pos[1]:0), y=tm?+tm[2]:(pos?+pos[2]:0), txt="", t, rt=/<([0-9A-Fa-f\s]*)>\s*Tj|\(((?:\\.|[^\\)])*)\)\s*Tj/g;
+    while((t=rt.exec(b))) txt += t[1]!==undefined ? deHex(t[1]) : deLiteral(t[2]);
+    if(txt.trim()) out.push({x:x,y:y,t:txt});
+  }
+  return out;
+}
+function renglones(bloques){
+  var filas={};
+  bloques.forEach(function(b){ var k=Math.round(b.y*2)/2; (filas[k]=filas[k]||[]).push(b); });
+  return Object.keys(filas).map(Number).sort(function(a,b){ return b-a; }).map(function(y){
+    return filas[y].sort(function(a,b){ return a.x-b.x; }).map(function(b){ return b.t.trim(); }).join("  ").replace(/\s+$/,"");
+  });
+}
+function lineasPdf(u8, inflar){
+  var s=latin1(u8), re=/<<([\s\S]*?)>>\s*stream\r?\n/g, m, trabajos=[];
+  while((m=re.exec(s))){
+    var dict=m[1], ini=m.index+m[0].length, fin=s.indexOf("endstream",ini); if(fin<0) break;
+    var crudo=u8.subarray(ini, fin);
+    if(/\/Subtype\s*\/Image/.test(dict)) continue;
+    if(/\/FlateDecode/.test(dict)) trabajos.push(inflar ? inflar(crudo).then(latin1, function(){ return ""; }) : Promise.resolve(""));
+    else trabajos.push(Promise.resolve(latin1(crudo)));
+  }
+  return Promise.all(trabajos).then(function(cs){
+    /* Cada bloque de contenido es una página: se leen por separado (si no, los renglones de
+       las páginas 1, 2 y 3 que están a la misma altura se pegan y se pierden productos). */
+    var out=[]; cs.forEach(function(c){ if(/\bBT\b/.test(c)) out=out.concat(renglones(bloquesPdf(c))); });
+    return out;
+  });
+}
+/* De los renglones del PDF a la remisión: número, centro, fecha, líneas y total de control */
+function leerRemisionPdf(rengs){
+  var txt=(rengs||[]).join("\n"), rem=(txt.match(/REMISI[ÓO]N\s*:?[\s\S]{0,40}?No\.?\s*(\d{6,12})/i)||txt.match(/No\.\s*(\d{6,12})/)||[])[1]||"";
+  var lineas=[], i, m, reL=/^(\d{2,18})\s+(.+?)\s+(\d{2}\.\d{2}\.\d{4})\s+(\S+)\s+([\d.,]+)\s+([A-Z]{1,4})\s*$/;
+  for(i=0;i<(rengs||[]).length;i++){
+    if(!(m=String(rengs[i]).replace(/\s{2,}/g,"  ").trim().match(reL))) continue;
+    var d=m[2].replace(/\s{2,}/g," ").trim();
+    lineas.push({rem:prod(rem), prod:prod(m[1]), desc:d, fven:m[3], lote:m[4], cant:r3(numUS(m[5])), um:m[6]});
+  }
+  var tot=txt.match(/Cantidad Unidades Enviadas:?[\s\S]{0,120}?(\d[\d,]*\.\d{3})/i);
+  var suma=r3(lineas.reduce(function(s,l){ return s+l.cant; },0)), control=tot?r3(numUS(tot[1])):null;
+  return {ok:lineas.length>0, lineas:lineas, remisiones:rem?[prod(rem)]:[], total:suma, totalControl:control,
+    cuadraControl: control===null ? null : Math.abs(control-suma)<0.001,
+    centro:(txt.match(/C[óo]d\w*\s*Cliente:?\s*C?(\d{3,5})/i)||[])[1]||"",
+    fecha:(txt.match(/Fecha del documento\s*:?\s*(\d{2}-\d{2}-\d{4})/i)||[])[1]||"",
+    almacen:(txt.match(/Almac[ée]n destino:?\s*(\d{3,5})/i)||[])[1]||"",
+    error: lineas.length ? "" : "No se encontraron líneas de producto en el PDF" };
+}
+/* En el PDF de SAP la cantidad viene en formato inglés: 4,374.000 */
+function numUS(s){ s=String(s||"").replace(/,/g,""); var n=parseFloat(s); return isFinite(n)?n:0; }
+
+/* ---------------- Remisión cifrada (archivo .opsflow) ----------------
+   El PC prepara la remisión y la comparte cifrada: la cabecera visible solo
+   dice número, centro, cuántas referencias y quién la preparó; las líneas con
+   cantidades van cifradas (AES-GCM, llave derivada con PBKDF2). Si alguien
+   altera el archivo, no abre. cr = window.crypto (o el de node en pruebas). */
+var FORMATO="opsflow-remision", CLAVE_BASE="OpsFlow|recibo-remolque|v1", ITER=60000;
+var B64="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function aB64(u8){
+  var s="", i;
+  for(i=0;i<u8.length;i+=3){
+    var a=u8[i], b=u8[i+1], c=u8[i+2], n=(a<<16)|((b||0)<<8)|(c||0);
+    s+=B64[(n>>18)&63]+B64[(n>>12)&63]+(i+1<u8.length?B64[(n>>6)&63]:"=")+(i+2<u8.length?B64[n&63]:"=");
+  }
+  return s;
+}
+function deB64(s){
+  s=String(s||"").replace(/[^A-Za-z0-9+/]/g,"");
+  var out=[], i, n, bits=0, val=0;
+  for(i=0;i<s.length;i++){ val=(val<<6)|B64.indexOf(s[i]); bits+=6; if(bits>=8){ bits-=8; out.push((val>>bits)&255); } }
+  return new Uint8Array(out);
+}
+function utf8(s){ return new TextEncoder().encode(s); }
+function deUtf8(u){ return new TextDecoder().decode(u); }
+function llave(cr, centro, sal){
+  return cr.subtle.importKey("raw", utf8(CLAVE_BASE+"|"+String(centro||"")), "PBKDF2", false, ["deriveKey"]).then(function(k){
+    return cr.subtle.deriveKey({name:"PBKDF2", salt:sal, iterations:ITER, hash:"SHA-256"}, k, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
+  });
+}
+/* rem = {lineas, remisiones, centro, fecha, totalControl}; preparo = nombre de quien la prepara */
+function cifrarRemision(cr, rem, preparo, ahora){
+  var sal=cr.getRandomValues(new Uint8Array(16)), iv=cr.getRandomValues(new Uint8Array(12));
+  var datos={lineas:rem.lineas, totalControl:rem.totalControl, fecha:rem.fecha||"", almacen:rem.almacen||""};
+  return llave(cr, rem.centro, sal).then(function(k){
+    return cr.subtle.encrypt({name:"AES-GCM", iv:iv}, k, utf8(JSON.stringify(datos)));
+  }).then(function(ct){
+    return JSON.stringify({formato:FORMATO, v:1, centro:String(rem.centro||""), remisiones:rem.remisiones||[],
+      referencias:unicos((rem.lineas||[]).map(function(l){ return l.prod; })).length,
+      preparo:String(preparo||""), preparado:ahora||new Date().toISOString(),
+      sal:aB64(sal), iv:aB64(iv), datos:aB64(new Uint8Array(ct))});
+  });
+}
+/* Cabecera visible (sin cantidades), sin descifrar */
+function cabeceraRemision(texto){
+  var o; try{ o=JSON.parse(texto); }catch(e){ return null; }
+  if(!o || o.formato!==FORMATO) return null;
+  return {centro:o.centro, remisiones:o.remisiones, referencias:o.referencias, preparo:o.preparo, preparado:o.preparado};
+}
+function descifrarRemision(cr, texto, centroEsperado){
+  var o=null; try{ o=JSON.parse(texto); }catch(e){}
+  if(!o || o.formato!==FORMATO) return Promise.reject(new Error("Este archivo no es una remisión de OpsFlow"));
+  if(centroEsperado && String(o.centro)!==String(centroEsperado))
+    return Promise.reject(new Error("Esta remisión es del centro "+o.centro+", no del "+centroEsperado));
+  return llave(cr, o.centro, deB64(o.sal)).then(function(k){
+    return cr.subtle.decrypt({name:"AES-GCM", iv:deB64(o.iv)}, k, deB64(o.datos));
+  }).then(function(pt){
+    var d=JSON.parse(deUtf8(new Uint8Array(pt)));
+    return {centro:o.centro, remisiones:o.remisiones, referencias:o.referencias, preparo:o.preparo, preparado:o.preparado,
+            lineas:d.lineas, totalControl:d.totalControl, fecha:d.fecha, almacen:d.almacen};
+  }, function(){ throw new Error("La remisión está dañada o fue modificada: pida que la vuelvan a enviar"); });
+}
+/* Enlace de la remisión: la remisión cifrada viaja después de «#r=» (esa parte
+   nunca sale del celular hacia internet). Sirve aunque WhatsApp no deje pasar
+   archivos (WhatsApp duplicada / segundo espacio).                          */
+var URL_APP="https://ppmesaqu06-oss.github.io/inventario-alpina.2/";
+function enlaceRemision(texto, base){
+  return (base||URL_APP)+"#r="+aB64(utf8(texto)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function deEnlace(hash){
+  var m=String(hash||"").match(/[#&]r=([A-Za-z0-9_-]+)/); if(!m) return null;
+  try{ return deUtf8(deB64(m[1].replace(/-/g,"+").replace(/_/g,"/"))); }catch(e){ return null; }
+}
+function mensajeEnlace(texto, base){
+  var c=cabeceraRemision(texto)||{};
+  return "📦 Remisión "+(c.remisiones||[]).join(" / ")+" · C"+(c.centro||"")+" · "+(c.referencias||0)+" referencias\n"+
+         "Toque el enlace para abrirla en OpsFlow:\n"+enlaceRemision(texto, base);
+}
+function nombreCifrado(rem){ return "REM_"+((rem.remisiones||[]).join("-")||"SIN")+"_C"+(rem.centro||"")+".opsflow"; }
+
+var API={ UMBRAL:UMBRAL, num:num, prod:prod, leerRemision:leerRemision, lineasPdf:lineasPdf, leerRemisionPdf:leerRemisionPdf,
+  cifrarRemision:cifrarRemision, descifrarRemision:descifrarRemision, cabeceraRemision:cabeceraRemision, nombreCifrado:nombreCifrado, enlaceRemision:enlaceRemision, deEnlace:deEnlace, mensajeEnlace:mensajeEnlace, cruzar:cruzar, decidir:decidir, payloadCiego:payloadCiego,
+  cierreFinal:cierreFinal, faltanReconteos:faltanReconteos, nombreArchivo:nombreArchivo, resumen:resumen, textoCorreo:textoCorreo };
+if(typeof window!=="undefined") window.CONC=API;
+if(typeof module!=="undefined" && module.exports) module.exports=API;
+})();
+</script>
+<script>/* ---------------- Excel (.xlsx) sin librerías: ZIP «stored» + XML mínimo ---------------- */
+(function(){
+"use strict";
+var ENC=new TextEncoder(), TABLA=null;
+function crc32(u8){
+  if(!TABLA){ TABLA=[]; for(var n=0;n<256;n++){ var c=n; for(var k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); TABLA[n]=c>>>0; } }
+  var crc=0xFFFFFFFF; for(var i=0;i<u8.length;i++) crc=TABLA[(crc^u8[i])&255]^(crc>>>8);
+  return (crc^0xFFFFFFFF)>>>0;
+}
+function u16(v){ return [v&255,(v>>>8)&255]; }
+function u32(v){ return [v&255,(v>>>8)&255,(v>>>16)&255,(v>>>24)&255]; }
+/* archivos = [{nombre, datos:Uint8Array}] → Uint8Array del ZIP (sin compresión) */
+function zip(archivos){
+  var partes=[], central=[], pos=0;
+  archivos.forEach(function(a){
+    var nom=ENC.encode(a.nombre), crc=crc32(a.datos), len=a.datos.length;
+    var lh=[].concat(u32(0x04034b50),u16(20),u16(0x0800),u16(0),u16(0),u16(0x21),u32(crc),u32(len),u32(len),u16(nom.length),u16(0));
+    partes.push(new Uint8Array(lh),nom,a.datos);
+    central.push({nom:nom,crc:crc,len:len,off:pos});
+    pos+=lh.length+nom.length+len;
+  });
+  var iniC=pos, tamC=0;
+  central.forEach(function(c){
+    var h=[].concat(u32(0x02014b50),u16(20),u16(20),u16(0x0800),u16(0),u16(0),u16(0x21),u32(c.crc),u32(c.len),u32(c.len),u16(c.nom.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(c.off));
+    partes.push(new Uint8Array(h),c.nom); tamC+=h.length+c.nom.length;
+  });
+  partes.push(new Uint8Array([].concat(u32(0x06054b50),u16(0),u16(0),u16(central.length),u16(central.length),u32(tamC),u32(iniC),u16(0))));
+  var total=0; partes.forEach(function(p){ total+=p.length; });
+  var out=new Uint8Array(total), o=0; partes.forEach(function(p){ out.set(p,o); o+=p.length; });
+  return out;
+}
+function x(s){ return String(s==null?"":s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function col(i){ return String.fromCharCode(65+i); }
+function cT(r,i,t,st){ return '<c r="'+col(i)+r+'" t="inlineStr"'+(st?' s="1"':'')+'><is><t xml:space="preserve">'+x(t)+'</t></is></c>'; }
+function cN(r,i,n,st){ return '<c r="'+col(i)+r+'"'+(st?' s="1"':'')+'><v>'+(+n)+'</v></c>'; }
+var ENCAB=["Remisión","Producto","Descripción","Fecha vencimiento","Lote","Cantidad","UM"];
+function hojaXml(R){
+  var f=1, filas=['<row r="1">'+ENCAB.map(function(h,i){ return cT(1,i,h,1); }).join("")+'</row>'];
+  (R.lineas||[]).forEach(function(l){
+    f++; filas.push('<row r="'+f+'">'+cT(f,0,l.rem||(R.remisiones||[])[0]||"")+cT(f,1,l.prod)+cT(f,2,l.desc)+cT(f,3,l.fven)+cT(f,4,l.lote)+cN(f,5,l.cant)+cT(f,6,l.um)+'</row>');
+  });
+  var suma=(R.lineas||[]).reduce(function(s,l){ return s+(+l.cant||0); },0);
+  f++; filas.push('<row r="'+f+'">'+cT(f,0,"TOTAL",1)+cN(f,5,Math.round(suma*1000)/1000,1)+'</row>');
+  if(R.totalControl!=null){ f++; filas.push('<row r="'+f+'">'+cT(f,0,"Total de control del documento",1)+cN(f,5,R.totalControl,1)+'</row>'); }
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="2" width="14" customWidth="1"/><col min="3" max="3" width="40" customWidth="1"/><col min="4" max="5" width="16" customWidth="1"/><col min="6" max="6" width="14" customWidth="1"/><col min="7" max="7" width="8" customWidth="1"/></cols><sheetData>'+filas.join("")+'</sheetData></worksheet>';
+}
+function nombreHoja(R,i,usados){
+  var b=String((R.remisiones||[])[0]||("Remisión "+(i+1))).replace(/[\[\]:*?\/\\]/g,"").slice(0,28)||"Remisión", n=b, k=2;
+  while(usados[n.toLowerCase()]) n=b.slice(0,26)+"_"+(k++);
+  usados[n.toLowerCase()]=1; return n;
+}
+/* remisiones = lista de resultados de leerRemisionPdf → Uint8Array (.xlsx) */
+function xlsxRemisiones(remisiones){
+  var hs=remisiones||[], usados={}, nombres=hs.map(function(R,i){ return nombreHoja(R,i,usados); });
+  var H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', NS='http://schemas.openxmlformats.org/', REL=NS+'officeDocument/2006/relationships';
+  var arch=[
+    ["[Content_Types].xml",H+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+hs.map(function(_,i){ return '<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join("")+'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ["_rels/.rels",H+'<Relationships xmlns="'+NS+'package/2006/relationships"><Relationship Id="rId1" Type="'+REL+'/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ["xl/workbook.xml",H+'<workbook xmlns="'+NS+'spreadsheetml/2006/main" xmlns:r="'+REL+'"><sheets>'+nombres.map(function(n,i){ return '<sheet name="'+x(n)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>'; }).join("")+'</sheets></workbook>'],
+    ["xl/_rels/workbook.xml.rels",H+'<Relationships xmlns="'+NS+'package/2006/relationships">'+hs.map(function(_,i){ return '<Relationship Id="rId'+(i+1)+'" Type="'+REL+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>'; }).join("")+'<Relationship Id="rId'+(hs.length+1)+'" Type="'+REL+'/styles" Target="styles.xml"/></Relationships>'],
+    ["xl/styles.xml",H+'<styleSheet xmlns="'+NS+'spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>']
+  ];
+  hs.forEach(function(R,i){ arch.push(["xl/worksheets/sheet"+(i+1)+".xml",hojaXml(R)]); });
+  return zip(arch.map(function(a){ return {nombre:a[0], datos:ENC.encode(a[1])}; }));
+}
+function nombreExcel(R){ return "Remision_"+(((R&&R.remisiones)||[]).join("-")||"SIN")+"_C"+((R&&R.centro)||"")+".xlsx"; }
+var API={xlsxRemisiones:xlsxRemisiones, nombreExcel:nombreExcel, crc32:crc32};
+if(typeof window!=="undefined") window.XLSXMIN=API;
+if(typeof module!=="undefined" && module.exports) module.exports=API;
+})();
+</script>
+<script>/* ---------------- Lector de Excel/CSV/HTML de la remisión (sin librerías) ----------------
+   .xlsx (ZIP + XML) · .xls exportado como HTML o XML 2003 · .csv.  El .xls binario antiguo (BIFF) no se lee.
+   Funciones puras: leerExcelBytes(CONC, bytes, nombreArchivo, inflarRaw) → Promise<remisión> con la
+   misma forma que leerRemisionPdf. inflarRaw(u8) descomprime «deflate-raw» (en el navegador:
+   DecompressionStream; en node: zlib.inflateRawSync).                                                    */
+(function(){
+"use strict";
+function dec(u8){ return new TextDecoder("utf-8").decode(u8); }
+function ent(s){
+  return String(s).replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g,function(m,e){
+    if(e==="amp") return "&"; if(e==="lt") return "<"; if(e==="gt") return ">"; if(e==="quot") return '"'; if(e==="apos") return "'"; if(e==="nbsp") return " ";
+    var n=e.charAt(1)==="x"||e.charAt(1)==="X" ? parseInt(e.slice(2),16) : parseInt(e.slice(1),10);
+    try{ return String.fromCodePoint(n); }catch(x){ return ""; }
+  });
+}
+function atr(s,n){ var m=String(s).match(new RegExp("(?:^|\\s)"+n+'="([^"]*)"')); return m?ent(m[1]):null; }
+function colIdx(L){ var n=0; for(var i=0;i<L.length;i++) n=n*26+(L.charCodeAt(i)-64); return n-1; }
+function normT(h){ return String(h||"").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Z0-9]+/g," ").trim(); }
+
+/* ---- ZIP: directorio central → función que devuelve el texto de una parte ---- */
+function abrirZip(u8, inflarRaw){
+  var d=new DataView(u8.buffer,u8.byteOffset,u8.byteLength), fin=-1, i;
+  for(i=u8.length-22;i>=Math.max(0,u8.length-65558);i--) if(d.getUint32(i,true)===0x06054b50){ fin=i; break; }
+  if(fin<0) throw new Error("No es un archivo .xlsx válido");
+  var n=d.getUint16(fin+10,true), p=d.getUint32(fin+16,true), ents={}, k;
+  for(k=0;k<n;k++){
+    if(d.getUint32(p,true)!==0x02014b50) break;
+    var met=d.getUint16(p+10,true), cs=d.getUint32(p+20,true), nl=d.getUint16(p+28,true), el=d.getUint16(p+30,true), cl=d.getUint16(p+32,true), off=d.getUint32(p+42,true);
+    ents[dec(u8.subarray(p+46,p+46+nl))]={met:met,cs:cs,off:off};
+    p+=46+nl+el+cl;
+  }
+  return { nombres:Object.keys(ents), leer:function(nombre){
+    var e=ents[nombre]; if(!e) return Promise.resolve(null);
+    var o=e.off+30+d.getUint16(e.off+26,true)+d.getUint16(e.off+28,true), crudo=u8.subarray(o,o+e.cs);
+    if(e.met===0) return Promise.resolve(dec(crudo));
+    if(e.met===8) return Promise.resolve(inflarRaw(crudo)).then(dec);
+    return Promise.reject(new Error("Compresión no soportada en el .xlsx"));
+  }};
+}
+function textosSi(xml){
+  var out=[], re=/<si\b[^>]*>([\s\S]*?)<\/si>/g, m;
+  while((m=re.exec(xml))){ var t="", r=/<t\b[^>]*>([\s\S]*?)<\/t>/g, q; var cuerpo=m[1].replace(/<rPh\b[\s\S]*?<\/rPh>/g,""); while((q=r.exec(cuerpo))) t+=ent(q[1]); out.push(t); }
+  return out;
+}
+function gridHoja(xml, comp){
+  var grid=[], re=/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, m;
+  while((m=re.exec(xml))){
+    var ref=(atr(m[1],"r")||"").match(/^([A-Z]+)(\d+)$/); if(!ref||!m[2]) continue;
+    var t=atr(m[1],"t"), cj=m[2], v=(cj.match(/<v\b[^>]*>([\s\S]*?)<\/v>/)||[])[1], val;
+    if(t==="inlineStr"){ val=""; var r=/<t\b[^>]*>([\s\S]*?)<\/t>/g, q; while((q=r.exec(cj))) val+=ent(q[1]); }
+    else if(v===undefined) continue;
+    else if(t==="s") val=comp[parseInt(v,10)]||"";
+    else if(t==="str"||t==="e"||t==="b") val=ent(v);
+    else { var nn=Number(v); val=isFinite(nn)&&v.trim()!==""?nn:ent(v); }
+    var fi=+ref[2]-1, ci=colIdx(ref[1]); (grid[fi]=grid[fi]||[])[ci]=val;
+  }
+  for(var i=0;i<grid.length;i++) grid[i]=grid[i]||[];
+  return grid;
+}
+function gridsXlsx(u8, inflarRaw){
+  var z; try{ z=abrirZip(u8,inflarRaw); }catch(e){ return Promise.reject(e); }
+  return Promise.all([z.leer("xl/sharedStrings.xml"), z.leer("xl/workbook.xml"), z.leer("xl/_rels/workbook.xml.rels")]).then(function(a){
+    var comp=a[0]?textosSi(a[0]):[], hojas=[], rels={}, m, re;
+    if(a[2]){ re=/<Relationship\b([^>]*)>/g; while((m=re.exec(a[2]))){ var id=atr(m[1],"Id"), tg=atr(m[1],"Target"); if(id&&tg) rels[id]=tg.replace(/^\//,"").replace(/^(?!xl\/)/,"xl/"); } }
+    if(a[1]){ re=/<sheet\b([^>]*)>/g; while((m=re.exec(a[1]))){ var rid=atr(m[1],"r:id"); if(rid&&rels[rid]) hojas.push({nombre:atr(m[1],"name")||"", parte:rels[rid]}); } }
+    if(!hojas.length) z.nombres.filter(function(n){ return /^xl\/worksheets\/sheet\d+\.xml$/.test(n); }).sort().forEach(function(n,i){ hojas.push({nombre:"Hoja"+(i+1), parte:n}); });
+    return Promise.all(hojas.map(function(h){ return z.leer(h.parte).then(function(x){ return {nombre:h.nombre, grid:x?gridHoja(x,comp):[]}; }); }));
+  });
+}
+/* ---- HTML / XML 2003 / CSV ---- */
+function sinEtiquetas(s){ return ent(s.replace(/<br\s*\/?>/gi," ").replace(/<[^>]*>/g,"")).replace(/\s+/g," ").trim(); }
+function gridHtml(t){
+  t=t.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi,"");
+  var grid=[], re=/<tr\b[\s\S]*?<\/tr>/gi, m;
+  while((m=re.exec(t))){ var fila=[], r=/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi, q; while((q=r.exec(m[0]))) fila.push(sinEtiquetas(q[1])); grid.push(fila); }
+  return grid;
+}
+function gridsXml2003(t){
+  var out=[], hs=t.match(/<(?:ss:)?Worksheet\b[\s\S]*?<\/(?:ss:)?Worksheet>/g)||[];
+  hs.forEach(function(h,i){
+    var grid=[], rs=h.match(/<(?:ss:)?Row\b[\s\S]*?<\/(?:ss:)?Row>/g)||[];
+    rs.forEach(function(r){
+      var fila=[], re=/<(?:ss:)?Cell\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:ss:)?Cell>)/g, m, pos=0;
+      while((m=re.exec(r))){
+        var ix=atr(m[1],"ss:Index"); if(ix) pos=parseInt(ix,10)-1;
+        var dm=(m[2]||"").match(/<(?:ss:)?Data\b([^>]*)>([\s\S]*?)<\/(?:ss:)?Data>/), v=dm?sinEtiquetas(dm[2]):"";
+        if(dm && /Number/.test(dm[1]) && v!=="" && isFinite(Number(v))) v=Number(v);
+        fila[pos++]=v;
+      }
+      grid.push(fila);
+    });
+    out.push({nombre:"Hoja"+(i+1), grid:grid});
+  });
+  return out;
+}
+function gridCsv(t){
+  var l1=t.split(/\r?\n/)[0]||"", sep=[";","\t","|",","].map(function(c){ return [c,l1.split(c).length]; }).sort(function(a,b){ return b[1]-a[1]; })[0][0];
+  var grid=[], fila=[], cel="", q=false, i, c;
+  for(i=0;i<t.length;i++){
+    c=t[i];
+    if(q){ if(c==='"'){ if(t[i+1]==='"'){ cel+='"'; i++; } else q=false; } else cel+=c; }
+    else if(c==='"') q=true;
+    else if(c===sep){ fila.push(cel); cel=""; }
+    else if(c==="\n"||c==="\r"){ if(c==="\r"&&t[i+1]==="\n") i++; fila.push(cel); cel=""; grid.push(fila); fila=[]; }
+    else cel+=c;
+  }
+  if(cel!==""||fila.length){ fila.push(cel); grid.push(fila); }
+  return grid;
+}
+function textoDe(u8){ var t=dec(u8); if(t.indexOf("\uFFFD")>=0){ try{ t=new TextDecoder("windows-1252").decode(u8); }catch(e){} } return t.replace(/^\uFEFF/,""); }
+
+/* ---- Fechas seriales de Excel → dd.mm.aaaa en la columna de vencimiento ---- */
+function serialAFecha(n){ var d=new Date(Math.round((n-25569)*86400000)), z=function(v){ return (v<10?"0":"")+v; }; return z(d.getUTCDate())+"."+z(d.getUTCMonth()+1)+"."+d.getUTCFullYear(); }
+function fixFechas(grid){
+  var g=grid.map(function(f){ return (f||[]).slice(); });
+  g.forEach(function(fila,r){
+    fila.forEach(function(h,c){
+      if(typeof h!=="string" || !/VENC|CADUC/.test(normT(h))) return;
+      for(var i=r+1;i<g.length;i++){ var v=g[i][c]; if(typeof v==="number" && v>20000 && v<80000) g[i][c]=serialAFecha(v); }
+    });
+  });
+  return g;
+}
+/* ---- Datos sueltos de las primeras filas: remisión, centro, fecha ---- */
+function etiqueta(g, lab, same, next){
+  for(var r=0;r<Math.min(g.length,40);r++){
+    var f=g[r]||[];
+    for(var j=0;j<f.length;j++){
+      var s=f[j]==null?"":String(f[j]); if(!lab.test(s)) continue;
+      var m=s.match(same); if(m) return m[1];
+      for(var k=j+1;k<Math.min(j+4,f.length);k++){ if(f[k]==null||f[k]==="") continue; m=String(f[k]).trim().match(next); if(m) return m[1]; break; }
+    }
+  }
+  return "";
+}
+function metaGrid(g){
+  return {
+    rem: etiqueta(g,/REMISI[ÓO]N|ENTREGA/i,/(?:REMISI[ÓO]N|ENTREGA)\s*(?:No\.?|N[º°o]\.?)?\s*:?\s*(\d{6,12})\b/i,/^(\d{6,12})$/),
+    centro: etiqueta(g,/C[óo]d\w*\s*Cliente|^\s*Centro|Almac[ée]n destino/i,/(?:Cliente|Centro|destino)\s*:?\s*C?(\d{3,5})\b/i,/^C?(\d{3,5})$/i),
+    fecha: etiqueta(g,/Fecha del documento/i,/(\d{2}[-.\/]\d{2}[-.\/]\d{4})/,/^(\d{2}[-.\/]\d{2}[-.\/]\d{4})$/)
+  };
+}
+function desdeGrids(C, hojas, nombre){
+  var delNombre=(String(nombre||"").match(/(\d{6,12})/)||[])[1]||"", ultimoError="";
+  for(var i=0;i<hojas.length;i++){
+    var g=fixFechas(hojas[i].grid), meta=metaGrid(g), rem=C.prod(meta.rem||delNombre), R=C.leerRemision(g, rem);
+    if(!R.ok){ ultimoError=R.error||""; continue; }
+    var rems=R.remisiones.length?R.remisiones:(rem?[rem]:[]);
+    return {ok:true, lineas:R.lineas, remisiones:rems, total:R.total, totalControl:null, cuadraControl:null,
+      centro:meta.centro, fecha:meta.fecha, almacen:"", hoja:hojas[i].nombre,
+      aviso: rems.length ? "" : "No se halló el número de remisión (póngalo en el nombre del archivo)", error:""};
+  }
+  return {ok:false, lineas:[], remisiones:[], total:0, totalControl:null, cuadraControl:null, centro:"", fecha:"", almacen:"",
+    error: ultimoError || "No se encontraron las columnas Producto y Cantidad en ninguna hoja"};
+}
+function leerExcelBytes(C, u8, nombre, inflarRaw){
+  var pk=u8.length>3 && u8[0]===0x50 && u8[1]===0x4B, ole=u8.length>7 && u8[0]===0xD0 && u8[1]===0xCF && u8[2]===0x11 && u8[3]===0xE0, p;
+  if(ole) return Promise.resolve({ok:false, lineas:[], remisiones:[], error:"Excel antiguo (.xls binario): guárdelo como .xlsx o use el PDF"});
+  if(pk) p=gridsXlsx(u8,inflarRaw);
+  else {
+    var t=textoDe(u8);
+    if(/<\s*Workbook\b/i.test(t)) p=Promise.resolve(gridsXml2003(t));
+    else if(/<\s*(html|table|tr)\b/i.test(t)) p=Promise.resolve([{nombre:"Tabla",grid:gridHtml(t)}]);
+    else p=Promise.resolve([{nombre:"CSV",grid:gridCsv(t)}]);
+  }
+  return p.then(function(hojas){ return desdeGrids(C,hojas,nombre); },
+    function(e){ return {ok:false, lineas:[], remisiones:[], error:"No se pudo leer: "+(e&&e.message||e)}; });
+}
+var API={leerExcelBytes:leerExcelBytes, desdeGrids:desdeGrids, serialAFecha:serialAFecha, gridCsv:gridCsv, gridHtml:gridHtml};
+if(typeof window!=="undefined") window.LECTORX=API;
+if(typeof module!=="undefined" && module.exports) module.exports=API;
+})();
+</script>
+<script>
+(function(){
+"use strict";
+var C=window.CONC, leidas=[], mensajes=[];
+var LIMITE_ENLACE=6000;
+var carpeta=null;
+function guardar(txt, nombre){
+  if(!carpeta){ bajar(txt, nombre); return Promise.resolve("descargado"); }
+  return carpeta.getFileHandle(nombre,{create:true}).then(function(h){ return h.createWritable(); })
+    .then(function(w){ return w.write(txt).then(function(){ return w.close(); }); })
+    .then(function(){ return "carpeta"; }, function(){ bajar(txt, nombre); return "descargado"; });
+}
+/* m = {msg, txt, nombre, largo}: msg es el texto del chat; si el enlace es demasiado largo, msg NO lleva enlace y el archivo .opsflow va como adjunto */
+function armarMensaje(txt, nombre){
+  var largo=C.enlaceRemision(txt).length>LIMITE_ENLACE, full=C.mensajeEnlace(txt);
+  return {txt:txt, nombre:nombre, largo:largo,
+    msg: largo ? full.split("\n")[0]+"\nAbra el archivo adjunto (.opsflow) con OpsFlow: en el celular, «Compartir/Abrir con» OpsFlow o «Cargar archivo .opsflow»." : full};
+}
+function pintarMensajes(){
+  var puedeCompartir=!!navigator.share;
+  $("mensajes").innerHTML=mensajes.map(function(m,i){
+    return '<div class="card" style="margin-top:10px"><b>Mensaje '+(i+1)+' para WhatsApp</b>'+
+      (m.largo?'<p class="aviso">El enlace es demasiado largo (más de '+LIMITE_ENLACE+' caracteres) y WhatsApp podría cortarlo. Envíe el archivo <b>'+esc(m.nombre)+'</b> como adjunto (botón «Compartir» o desde la carpeta de Drive) en lugar del enlace.</p>':'')+
+      '<textarea readonly rows="4" style="width:100%;margin-top:6px;font-size:13px">'+esc(m.msg)+'</textarea>'+
+      '<button class="btn pri" data-copiar="'+i+'">📋 Copiar mensaje</button>'+
+      (puedeCompartir?'<button class="btn pri" data-compartir="'+i+'">📤 Compartir (elegir WhatsApp o WhatsApp duplicada)</button>':'')+
+      '<button class="btn out" data-wam="'+i+'">💬 Enviar con WhatsApp</button><button class="btn out" data-wa="'+i+'">🖥 WhatsApp Web</button></div>';
+  }).join("");
+}
+function compartir(m, btn){
+  var arch=new File([m.txt], m.nombre, {type:"text/plain"}), datos={files:[arch], text:m.msg, title:"Remisión OpsFlow"};
+  var conArchivo=navigator.canShare && navigator.canShare({files:[arch]});
+  navigator.share(conArchivo||m.largo ? datos : {text:m.msg, title:"Remisión OpsFlow"}).catch(function(e){ if(e && e.name!=="AbortError") btn.textContent="No se pudo compartir: use Copiar mensaje"; });
+}
+document.addEventListener("click",function(e){
+  var t=e.target; if(!t.getAttribute) return;
+  var ci=t.getAttribute("data-copiar"), wi=t.getAttribute("data-wa"), wm=t.getAttribute("data-wam"), cp=t.getAttribute("data-compartir");
+  if(cp!==null) compartir(mensajes[+cp], t);
+  if(wm!==null) window.open("https://wa.me/?text="+encodeURIComponent(mensajes[+wm].msg),"_blank","noopener");
+  if(ci!==null){ var m=mensajes[+ci].msg; (navigator.clipboard?navigator.clipboard.writeText(m):Promise.reject()).then(function(){ t.textContent="✓ Copiado: péguelo en el chat del recibo"; },function(){ var a=t.parentNode.querySelector("textarea"); a.select(); document.execCommand("copy"); t.textContent="✓ Copiado"; }); }
+  if(wi!==null) window.open("https://web.whatsapp.com/send?text="+encodeURIComponent(mensajes[+wi].msg),"_blank","noopener");
+});
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+function nf(v){ return Number(v).toLocaleString("es-CO",{maximumFractionDigits:3}); }
+function inflar(u8){
+  if(!("DecompressionStream" in window)) return Promise.reject(new Error("Navegador sin descompresión"));
+  var ds=new DecompressionStream("deflate");
+  return new Response(new Blob([u8]).stream().pipeThrough(ds)).arrayBuffer().then(function(b){ return new Uint8Array(b); });
+}
+function inflarRaw(u8){
+  if(!("DecompressionStream" in window)) return Promise.reject(new Error("Navegador sin descompresión: use Chrome"));
+  var ds=new DecompressionStream("deflate-raw");
+  return new Response(new Blob([u8]).stream().pipeThrough(ds)).arrayBuffer().then(function(b){ return new Uint8Array(b); });
+}
+function esPdf(u8){ return u8.length>4 && u8[0]===0x25 && u8[1]===0x50 && u8[2]===0x44 && u8[3]===0x46; }
+function leer(f){
+  return f.arrayBuffer().then(function(b){
+    var u8=new Uint8Array(b);
+    if(esPdf(u8)) return C.lineasPdf(u8, inflar).then(function(r){ return C.leerRemisionPdf(r); });
+    return window.LECTORX.leerExcelBytes(C, u8, f.name, inflarRaw);
+  }).then(function(R){ R.archivo=f.name; return R; })
+    .catch(function(e){ return {ok:false, archivo:f.name, error:"No se pudo leer: "+(e&&e.message||e)}; });
+}
+function pintar(){
+  var h='<table><tr><th>Archivo</th><th>Remisión</th><th>Centro</th><th>Líneas</th><th>Total</th><th>Cuadra con el documento</th></tr>';
+  leidas.forEach(function(R){
+    var cu = !R.ok ? '<span class="mal">'+esc(R.error)+'</span>'
+      : (R.cuadraControl===true ? '<span class="ok">✓ Sí</span>'
+      : (R.cuadraControl===false ? '<span class="mal">✗ No: el documento dice '+nf(R.totalControl)+'</span>' : '<span class="aviso">Sin total en el documento'+(R.aviso?' · '+esc(R.aviso):'')+'</span>'));
+    h+='<tr><td>'+esc(R.archivo)+'</td><td>'+esc((R.remisiones||[]).join(", "))+'</td><td>'+esc(R.centro||"")+'</td><td>'+(R.lineas?R.lineas.length:0)+'</td><td>'+(R.ok?nf(R.total):"")+'</td><td>'+cu+'</td></tr>';
+  });
+  $("lista").innerHTML = leidas.length ? h+'</table>' : "";
+  var buenas=leidas.filter(function(R){ return R.ok && R.cuadraControl!==false; });
+  $("btnCifrar").disabled = !buenas.length;
+  $("btnXlsx").disabled = !leidas.some(function(R){ return R.ok; });
+  if(!$("centro").value && buenas.length && buenas[0].centro) $("centro").value=buenas[0].centro;
+  $("estado").textContent = buenas.length ? buenas.length+" remisión(es) lista(s) para generar." : "Elija al menos una remisión (PDF o Excel) que cuadre con su total.";
+}
+$("pdfs").addEventListener("change",function(e){
+  var fs=[].slice.call(e.target.files||[]);
+  $("estado").textContent="Leyendo "+fs.length+" PDF…";
+  Promise.all(fs.map(leer)).then(function(rs){ leidas=rs; pintar(); });
+});
+function bajar(texto, nombre){
+  var a=document.createElement("a"), u=URL.createObjectURL(new Blob([texto],{type:"application/octet-stream"}));
+  a.href=u; a.download=nombre; document.body.appendChild(a); a.click();
+  setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(u); },1500);
+}
+$("btnCifrar").addEventListener("click",function(){
+  var quien=$("quien").value.trim();
+  if(!quien){ $("estado").textContent="Escriba su nombre antes de generar."; $("quien").focus(); return; }
+  var centro=$("centro").value.trim().replace(/^C/i,"");
+  if(!/^\d{3,5}$/.test(centro)){ $("estado").textContent="Revise el centro (ej. 4803)."; $("centro").focus(); return; }
+  var buenas=leidas.filter(function(R){ return R.ok && R.cuadraControl!==false; });
+  var distinto=buenas.filter(function(R){ return R.centro && R.centro!==centro; });
+  if(distinto.length && !confirm("Hay remisiones de otro centro ("+distinto.map(function(R){ return R.centro; }).join(", ")+"). ¿Generarlas para el centro "+centro+" igual?")) return;
+  $("btnCifrar").disabled=true; $("estado").textContent="Generando…"; mensajes=[]; $("mensajes").innerHTML="";
+  var i=0;
+  (function sig(){
+    if(i>=buenas.length){ $("estado").innerHTML='<span class="ok">✓ '+buenas.length+' remisión(es) lista(s).</span> Envíe el MENSAJE con el enlace por WhatsApp (funciona también con WhatsApp duplicada). El .opsflow queda de respaldo en 02_Para_Recibo.'; $("btnCifrar").disabled=false; $("btnWa").disabled=false; pintarMensajes(); return; }
+    var R=buenas[i++], rem={lineas:R.lineas, remisiones:R.remisiones, centro:centro, fecha:R.fecha, almacen:R.almacen, totalControl:R.totalControl};
+    C.cifrarRemision(window.crypto, rem, quien).then(function(txt){ mensajes.push(armarMensaje(txt, C.nombreCifrado(rem))); return guardar(txt, C.nombreCifrado(rem)).then(function(){ setTimeout(sig,100); }); },
+      function(e){ $("estado").innerHTML='<span class="mal">No se pudo generar: '+esc(e&&e.message||e)+'</span>'; $("btnCifrar").disabled=false; });
+  })();
+});
+$("btnCarpeta").addEventListener("click",function(){
+  if(!window.showDirectoryPicker){ $("carpetaNom").textContent="Este navegador no puede: use Chrome en el PC. El archivo se descarga."; return; }
+  window.showDirectoryPicker({mode:"readwrite"}).then(function(d){ carpeta=d; $("carpetaNom").innerHTML='<span class="ok">✓ Se guardará en: '+esc(d.name)+'</span>'; },function(){});
+});
+$("btnXlsx").addEventListener("click",function(){
+  var ok=leidas.filter(function(R){ return R.ok; }); if(!ok.length) return;
+  var X=window.XLSXMIN, bytes=X.xlsxRemisiones(ok), a=document.createElement("a"), u=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
+  a.href=u; a.download=ok.length===1?X.nombreExcel(ok[0]):"Remisiones_"+ok.length+".xlsx"; document.body.appendChild(a); a.click();
+  setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(u); },1500);
+});
+$("btnWa").addEventListener("click",function(){ window.open("https://web.whatsapp.com/","_blank","noopener"); });
+})();
+</script>
+</body>
+</html>

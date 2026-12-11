@@ -1,7 +1,7 @@
 /* Service worker · ALPINA · TOMA DE INVENTARIO
    El nombre del cache lleva el sello de compilacion: cada build nuevo invalida
    el anterior y la app se actualiza sola en el celular.                        */
-var V = "2026.12.10.1200";
+var V = "2026.12.11.1200";
 var C = "alpina-inventario-" + V;
 var CS = "alpina-compartido";   /* bandeja de archivos recibidos con «Compartir» (WhatsApp, Meet, Drive…): NO se borra al actualizar */
 var COCR = "alpina-ocr-t511-bin";  /* lector de texto (carpeta ocr/, ~4 MB): se baja UNA vez, solo si se usa el proceso 6, y sobrevive a las actualizaciones */
@@ -64,6 +64,16 @@ self.addEventListener("fetch", function(e){
   }
 
   if(req.method !== "GET") return;
+  /* preparador.html (herramienta del PC) es otra pagina: se sirve tal cual, red primero y copia propia; NO se mezcla con index.html */
+  if(/\/preparador\.html$/.test(new URL(req.url).pathname)){
+    e.respondWith(
+      fetch(req,{cache:"no-cache"}).then(function(res){
+        if(res && res.status===200){ var cp=res.clone(); caches.open(C).then(function(c){ c.put("./preparador.html", cp); }); }
+        return res;
+      }).catch(function(){ return caches.match("./preparador.html").then(function(hit){ return hit || Response.error(); }); })
+    );
+    return;
+  }
   var esPagina = req.mode==="navigate" || /\/(index\.html)?(\?.*)?$/.test(new URL(req.url).pathname);
 
   if(esPagina){

@@ -75,8 +75,8 @@ ol li{margin-bottom:6px}
     </div>
     <ol class="hint">
       <li>Elija las remisiones (paso 2) y revise el centro. El nombre es opcional.</li>
-      <li>Pulse <b>DESCARGAR archivo para compartir</b> (se guarda el .opsflow en Descargas, Ctrl+J) o <b>ENVIAR por WhatsApp</b> (abre WhatsApp con el mensaje y el enlace).</li>
-      <li>Si descargó el archivo, adjúntelo en el chat de WhatsApp del recibo. En el celular toque el enlace, o en OpsFlow use <b>Cargar archivo .opsflow</b>.</li>
+      <li><b>Opción recomendada:</b> pulse <b>ENVIAR por WhatsApp</b> (abre WhatsApp con el mensaje y el ENLACE). Quien recibe solo toca el enlace; no necesita archivo y sirve también en WhatsApp duplicado. Alternativa: <b>DESCARGAR archivo para compartir</b> (se guarda el .opsflow en Descargas, Ctrl+J).</li>
+      <li>Si manda el archivo adjunto, quien lo recibe debe <b>guardarlo en Descargas</b> (en WhatsApp: mantener pulsado → Guardar/Descargar) y luego en OpsFlow usar <b>Cargar archivo .opsflow</b> eligiéndolo desde Descargas. No debe abrirlo directo desde WhatsApp ni desde la carpeta de WhatsApp (Android lo bloquea). También puede usar <b>Abrir remisión pegada</b>.</li>
     </ol>
   </div>
   <p class="hint">Página pública: <b>https://ppmesaqu06-oss.github.io/inventario-alpina.2/preparador.html</b> · Funciona sin internet una vez abierta: nada sale de su PC salvo lo que usted envíe.</p>
@@ -778,7 +778,7 @@ function nombresTxt(){ return mensajes.map(function(m){ return esc(m.nombre); })
 $("btnDescargar").addEventListener("click",function(){
   accion(function(){
     return descargarTodos().then(function(enCarpeta){
-      pintarResultado('<div class="grande ok-box">✓ Archivo descargado: '+nombresTxt()+'.<br>Búsquelo en Descargas (Ctrl+J) y envíelo por WhatsApp como adjunto.'+(enCarpeta?'<br>También se guardó en la carpeta elegida.':'')+'</div>');
+      pintarResultado('<div class="grande ok-box">✓ Archivo descargado: '+nombresTxt()+'.<br>Búsquelo en Descargas (Ctrl+J) y envíelo por WhatsApp como adjunto.<br><b>Recomendado:</b> mejor envíe el mensaje con el ENLACE (botón ENVIAR por WhatsApp). Si manda el archivo, quien lo reciba debe guardarlo en Descargas antes de cargarlo (no abrirlo desde WhatsApp directo).'+(enCarpeta?'<br>También se guardó en la carpeta elegida.':'')+'</div>');
     });
   });
 });
@@ -791,7 +791,7 @@ $("btnEnviar").addEventListener("click",function(){
     return p.then(function(){
       var h='';
       if(abierto) h+='<div class="grande ok-box">✓ Se intentó abrir WhatsApp de escritorio con el mensaje'+(mensajes.length>1?' de la remisión 1 (use los botones de abajo para las demás)':'')+'. Si no se abrió o no tiene la aplicación, use <b>WhatsApp Web</b> o <b>wa.me</b> aquí abajo, o <b>Copiar mensaje</b> y péguelo en el chat.</div>';
-      if(hayLargo) h+='<div class="grande aviso-box">⚠ Es grande: envíelo como adjunto. Se descargó el archivo '+nombresTxt()+' (búsquelo en Descargas, Ctrl+J) y adjúntelo en WhatsApp.</div>';
+      if(hayLargo) h+='<div class="grande aviso-box">⚠ Es grande: envíelo como adjunto. Se descargó el archivo '+nombresTxt()+' (búsquelo en Descargas, Ctrl+J) y adjúntelo en WhatsApp. Quien lo reciba debe guardarlo en Descargas antes de cargarlo en OpsFlow (no abrirlo desde WhatsApp directo).</div>';
       pintarResultado(h);
     });
   });

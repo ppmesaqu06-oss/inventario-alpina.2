@@ -12246,7 +12246,7 @@ var deferredPrompt=null;
 var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone===true;
 var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
-var APP_VER="2026.12.10.1200";
+var APP_VER="2026.12.11.1300";
 if($("verMsg")) $("verMsg").textContent="Versión "+APP_VER;
 if("serviceWorker" in navigator && location.protocol==="https:"){
   var recargando=false, actualizacionLista=false, habiaControl=!!navigator.serviceWorker.controller;
@@ -12573,6 +12573,7 @@ function rrtPintar(){
   var h='<h3>📄 Remisión del recibo</h3>';
   if(!rrtActivo()){
     c.innerHTML=h+'<div class="hint">Toque el <b>enlace</b> que le enviaron por WhatsApp, o péguelo aquí. La remisión llega cifrada.</div>'+
+      '<div class="hint" style="margin-top:6px"><b>Lo más fácil:</b> tocar el enlace del mensaje. Si usa el archivo, primero guárdelo en el celular (en WhatsApp: mantenga pulsado → Guardar/Descargar) y elíjalo desde <b>Descargas</b>, no desde la carpeta de WhatsApp.</div>'+
       '<button class="btn out sm" data-rrt="cargar" style="margin-top:8px">📥 Cargar archivo .opsflow</button>'+
       '<div class="hint" style="margin-top:10px">O copie el <b>mensaje de WhatsApp</b> (mantenga pulsado → Copiar), péguelo aquí y toque Abrir:</div>'+
       '<textarea id="rrtPega" rows="3" style="width:100%;margin-top:4px" placeholder="Pegue aquí el mensaje con el enlace"></textarea>'+
@@ -12639,7 +12640,7 @@ function rrtAvisoOcupado(){
 function rrtArchivo(f){
   try{
     if(!f){ rrtErr("No se eligió ningún archivo"); return; }
-    if(f.size===0){ rrtErr("El archivo está vacío: no trae ninguna remisión"); return; }
+    if(f.size===0){ rrtErr("El archivo llegó vacío. Si lo recibió por WhatsApp, guárdelo en Descargas y elíjalo desde ahí, o toque el enlace del mensaje"); return; }
     if(f.size>RRT_MAX_ARCHIVO){ rrtErr("El archivo es demasiado grande para ser una remisión cifrada"); return; }
     var lector=new FileReader();
     lector.onload=function(){
@@ -12652,7 +12653,7 @@ function rrtArchivo(f){
         rrtTexto(r.texto);
       }catch(e){ rrtErr("No se pudo procesar el archivo: "+(e&&e.message||e)); }
     };
-    lector.onerror=function(){ rrtErr("No se pudo leer el archivo (¿se movió o se borró?). Vuelva a elegirlo"); };
+    lector.onerror=function(){ rrtErr("No se pudo leer el archivo. Si lo recibió por WhatsApp, guárdelo en Descargas y elíjalo desde ahí, o toque el enlace del mensaje"); };
     lector.readAsArrayBuffer(f);
   }catch(e){ rrtErr("No se pudo abrir el archivo: "+(e&&e.message||e)); }
 }

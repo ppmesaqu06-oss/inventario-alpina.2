@@ -12291,7 +12291,7 @@ var deferredPrompt=null;
 var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone===true;
 var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
-var APP_VER="2026.12.11.1400";
+var APP_VER="2026.12.11.1500";
 if($("verMsg")) $("verMsg").textContent="Versión "+APP_VER;
 if("serviceWorker" in navigator && location.protocol==="https:"){
   var recargando=false, actualizacionLista=false, habiaControl=!!navigator.serviceWorker.controller;
@@ -12788,49 +12788,278 @@ function rrtSiguiente(){
   if(!confirm("¿Pasar a la siguiente remisión? La constancia "+rrt.constancia+" queda en el Excel enviado.")) return;
   rrt=null; rrtSave(); rrtPintar(); toast("Listo para la siguiente remisión");
 }
-function rrtXlsx(){
-  var ST='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
-    '<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.###"/><numFmt numFmtId="165" formatCode="+#,##0.###;-#,##0.###;0"/></numFmts>'+
-    '<fonts count="4"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="13"/><color rgb="FF0000B9"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts>'+
-    '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1B1F3B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF9CFCF"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFCFEFD9"/></patternFill></fill></fills>'+
-    '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FF1B1F3B"/></left><right style="thin"><color rgb="FF1B1F3B"/></right><top style="thin"><color rgb="FF1B1F3B"/></top><bottom style="thin"><color rgb="FF1B1F3B"/></bottom><diagonal/></border></borders>'+
-    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">'+
-    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'+
-    '<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'+
-    '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyNumberFormat="1"/>'+
-    '<xf numFmtId="165" fontId="3" fillId="3" borderId="1" xfId="0" applyBorder="1" applyNumberFormat="1" applyFont="1" applyFill="1"/>'+
-    '<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyBorder="1" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyBorder="1" applyFont="1" applyFill="1"/>'+
-    '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
-  function T(v,s){ return {v:v,s:s==null?3:s}; } function N(v,s){ return {v:v,s:s==null?4:s,n:true}; }
-  function hoja(titulo, enc, filas, anchos){
-    var rs=['<row r="1"><c r="A1" s="1" t="inlineStr"><is><t>'+xe(titulo)+'</t></is></c></row>'], r=3;
-    rs.push('<row r="3" ht="28" customHeight="1">'+enc.map(function(h,j){ return cellXml(j,3,h,2,false); }).join("")+'</row>');
-    filas.forEach(function(f){ r++; rs.push('<row r="'+r+'">'+f.map(function(c,j){ return cellXml(j,r,c.v,c.s,!!c.n); }).join("")+'</row>'); });
-    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>'+
-      anchos.map(function(w,i){ return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>'; }).join("")+'</cols><sheetData>'+rs.join("")+
-      '</sheetData><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>';
+/* ==========================================================================
+   EXCEL DEL CIERRE · Recibo Remolque Traslado
+   Calca el libro modelo del usuario (Conciliacion_Recibo_Remision_<n>.xlsx):
+   5 hojas en este orden -> Planilla_Reconteo_Ciego · Control_Reingreso_Reconteo ·
+   Recibo_Fisico · Remision_PDF_<n> · Comparacion_General. Encabezados en las mismas
+   filas, mismos anchos, colores y formatos, y las mismas fórmulas entre hojas
+   (SUMIF / COUNTIF / referencias), con el valor ya calculado dentro de cada celda
+   para que se vea igual en visores que no recalculan (celular, WhatsApp).
+   Se agrega SOLO: columna «Justificación» al final de Control_Reingreso_Reconteo y,
+   si hay productos fuera de la remisión, «Observación» al final de Comparacion_General
+   (y «Remisión» en Remision_PDF si el cierre junta varias remisiones).
+   ========================================================================== */
+function xlProd(v){ return String(v==null?"":v).trim().replace(/[.,]0+$/,"").replace(/^0+(?=\d)/,""); }
+function xlCod(p){ return /^\d{1,15}$/.test(p)?Number(p):p; }                 /* producto como número si lo es, igual que el modelo */
+function xlNf(kg){ return kg?"#,##0.0":"#,##0"; }
+function xlNfDif(kg){ return kg?"+#,##0.0;-#,##0.0;0.0":"+#,##0;-#,##0;0"; }
+var XL_EST={ Faltante:{c:"9B1C1C",f:"FEE2E2"}, Sobrante:{c:"92400E",f:"FEF3C7"}, OK:{c:"166534",f:"DCFCE7"} };
+var XL_BORDES={
+  t:'<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>',
+  m:'<border><left style="medium"><color rgb="FF1E3A5F"/></left><right style="medium"><color rgb="FF1E3A5F"/></right><top style="thin"><color rgb="FF1E3A5F"/></top><bottom style="thin"><color rgb="FF1E3A5F"/></bottom><diagonal/></border>',
+  d:'<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FF1E3A5F"/></top><bottom style="double"><color rgb="FF1E3A5F"/></bottom><diagonal/></border>'
+};
+/* Registro de estilos: S({b,i,sz,c,f,bd,nf,h,v,w}) devuelve el índice de celda; xml() arma styles.xml */
+function xlEstilos(){
+  var fonts=[], fills=[], bords=[], fmts=[], xfs=[], mapa={};
+  function reg(a,x){ var i=a.indexOf(x); if(i<0){ a.push(x); i=a.length-1; } return i; }
+  reg(fonts,'<font><sz val="11"/><name val="Calibri"/></font>');
+  reg(fills,'<fill><patternFill patternType="none"/></fill>'); reg(fills,'<fill><patternFill patternType="gray125"/></fill>');
+  reg(bords,'<border><left/><right/><top/><bottom/><diagonal/></border>');
+  reg(xfs,'<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>');
+  function e(o){
+    var k=JSON.stringify(o); if(mapa[k]!==undefined) return mapa[k];
+    var fo=reg(fonts,'<font>'+(o.b?'<b/>':'')+(o.i?'<i/>':'')+'<sz val="'+(o.sz||10)+'"/><color rgb="FF'+(o.c||"1A202C")+'"/><name val="Calibri"/></font>');
+    var fi=o.f?reg(fills,'<fill><patternFill patternType="solid"><fgColor rgb="FF'+o.f+'"/><bgColor rgb="FF'+o.f+'"/></patternFill></fill>'):0;
+    var bo=o.bd?reg(bords,XL_BORDES[o.bd]):0;
+    var nf=0; if(o.nf==="#,##0") nf=3; else if(o.nf && o.nf!=="General") nf=164+reg(fmts,o.nf);
+    var al=(o.h||o.v||o.w)?'<alignment'+(o.h?' horizontal="'+o.h+'"':'')+(o.v?' vertical="'+o.v+'"':'')+(o.w?' wrapText="1"':'')+'/>':'';
+    xfs.push('<xf numFmtId="'+nf+'" fontId="'+fo+'" fillId="'+fi+'" borderId="'+bo+'" xfId="0" applyFont="1"'+(fi?' applyFill="1"':'')+(bo?' applyBorder="1"':'')+(nf?' applyNumberFormat="1"':'')+(al?' applyAlignment="1">'+al+'</xf>':'/>'));
+    return (mapa[k]=xfs.length-1);
   }
-  var F=rrt.final, sub=" · Rem "+rrt.cab.remisiones.join(" / ")+" · C"+rrt.cab.centro+" · Constancia "+rrt.constancia;
-  var crit=F.filter(function(f){ return f.critica; });
-  function es(f){ return /Faltante|Sobrante/.test(f.estadoFinal)?7:(f.estadoFinal==="Conciliado OK"?6:3); }
-  var hojas=[
-    ["Planilla_Reconteo_Ciego", hoja("PLANILLA DE RECONTEO CIEGO"+sub, ["Producto","Descripción","Unidad","Reconteo","Tipo novedad"],
-      crit.map(function(f){ return [T(f.prod),T(f.desc),T(f.um),f.reconteo===null?T(""):N(f.reconteo),T(f.estado)]; }), [12,40,9,12,16])],
-    ["Control_Reingreso_Reconteo", hoja("CONTROL DE REINGRESO Y CRUCE FINAL"+sub, ["Producto","Descripción","Unidad","Cantidad remisión","Recibo inicial","Reconteo","Cantidad final validada","Diferencia final","Estado final","Justificación"],
-      crit.map(function(f){ return [T(f.prod),T(f.desc),T(f.um),N(f.remision),N(f.recibido),f.reconteo===null?T(""):N(f.reconteo),N(f.validado),N(f.difFinal,f.difFinal?5:4),T(f.estadoFinal,es(f)),T(rrt.justif[f.prod]||"")]; }), [12,36,9,14,13,11,15,13,20,40])],
-    ["Comparacion_General", hoja("CONCILIACIÓN GENERAL · REMISIÓN VS. RECIBO FÍSICO"+sub, ["Producto","Descripción","Unidad","Cantidad remisión","Cantidad recibida (final)","Diferencia","Estado","Clasificación"],
-      F.map(function(f){ return [T(f.prod),T(f.desc),T(f.um),N(f.remision),N(f.validado),N(f.difFinal,f.difFinal?5:4),T(f.estadoFinal,es(f)),T(f.clasif+(f.sugerido?" · ¿es "+f.sugerido+"?":""))]; }), [12,40,9,15,18,12,20,26])],
-    ["Recibo_Fisico", hoja("RECIBO FÍSICO (CONTEO CIEGO)"+sub, ["Producto","Descripción","Unidad","Cantidad contada"],
-      F.filter(function(f){ return f.recibido>0; }).map(function(f){ return [T(f.prod),T(f.desc),T(f.um),N(f.recibido)]; }), [12,44,9,16])],
-    ["Remisiones", hoja("TRANSCRIPCIÓN DE LA REMISIÓN"+sub+" · Preparada por "+(rrt.cab.preparo||""), ["Remisión","Producto","Descripción","Lote","Fecha venc.","Unidad","Cantidad enviada"],
-      rrt.lineas.map(function(l){ return [T(l.rem),T(l.prod),T(l.desc),T(l.lote),T(l.fven),T(l.um),N(l.cant)]; }), [12,11,38,14,12,8,15])]];
-  var CT="application/vnd.openxmlformats-officedocument.spreadsheetml", files=[
-    {name:"[Content_Types].xml",data:enc2('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="'+CT+'.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="'+CT+'.styles+xml"/>'+hojas.map(function(h,i){ return '<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="'+CT+'.worksheet+xml"/>'; }).join("")+'</Types>')},
-    {name:"_rels/.rels",data:enc2('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')},
-    {name:"xl/workbook.xml",data:enc2('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+hojas.map(function(h,i){ return '<sheet name="'+xe(h[0])+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>'; }).join("")+'</sheets></workbook>')},
-    {name:"xl/_rels/workbook.xml.rels",data:enc2('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+hojas.map(function(h,i){ return '<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>'; }).join("")+'<Relationship Id="rId'+(hojas.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')},
-    {name:"xl/styles.xml",data:enc2(ST)}];
-  hojas.forEach(function(h,i){ files.push({name:"xl/worksheets/sheet"+(i+1)+".xml",data:enc2(h[1])}); });
+  function xml(){
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+      (fmts.length?'<numFmts count="'+fmts.length+'">'+fmts.map(function(f,i){ return '<numFmt numFmtId="'+(164+i)+'" formatCode="'+xe(f)+'"/>'; }).join("")+'</numFmts>':'')+
+      '<fonts count="'+fonts.length+'">'+fonts.join("")+'</fonts><fills count="'+fills.length+'">'+fills.join("")+'</fills><borders count="'+bords.length+'">'+bords.join("")+'</borders>'+
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="'+xfs.length+'">'+xfs.join("")+'</cellXfs>'+
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  }
+  return {e:e, xml:xml};
+}
+/* Celda: {s:estilo, v:valor, f:fórmula opcional}. Con fórmula se guarda también el valor calculado. */
+function xlCelda(ref,c){
+  var s=' s="'+c.s+'"', v=c.v;
+  if(typeof v==="number" && !isFinite(v)) v=0;
+  if(c.f!==undefined){
+    var num=typeof v==="number";
+    return '<c r="'+ref+'"'+s+(num?'':' t="str"')+'><f>'+xe(c.f)+'</f><v>'+(num?v:xe(v))+'</v></c>';
+  }
+  if(v===""||v==null) return '<c r="'+ref+'"'+s+'/>';
+  if(typeof v==="number") return '<c r="'+ref+'"'+s+'><v>'+v+'</v></c>';
+  return '<c r="'+ref+'"'+s+' t="inlineStr"><is><t xml:space="preserve">'+xe(v)+'</t></is></c>';
+}
+function xlPon(R,r,c,cell){ if(!R[r]) R[r]={c:[]}; R[r].c[c]=cell; }
+function xlAlto(R,r,h){ if(!R[r]) R[r]={c:[]}; R[r].ht=h; }
+/* Hoja: {R:filas, cols:anchos, merges, freeze:true, filtro:"A4:F57", fit:true, dibujo:true, sel:true} */
+function xlHoja(o){
+  var rs=Object.keys(o.R).map(Number).sort(function(a,b){ return a-b; }), maxC=1, maxR=1, filas=[];
+  rs.forEach(function(r){
+    var fila=o.R[r], cs=[];
+    for(var c=0;c<fila.c.length;c++) if(fila.c[c]) cs.push(xlCelda(colName(c)+r,fila.c[c]));
+    maxC=Math.max(maxC,fila.c.length); maxR=Math.max(maxR,r);
+    filas.push('<row r="'+r+'"'+(fila.ht?' ht="'+fila.ht+'" customHeight="1"':'')+'>'+cs.join("")+'</row>');
+  });
+  var cols=o.cols.map(function(w,i){ return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>'; }).join("");
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+    '<sheetPr>'+(o.fit?'<pageSetUpPr fitToPage="1"/>':'')+'</sheetPr><dimension ref="A1:'+colName(maxC-1)+maxR+'"/>'+
+    '<sheetViews><sheetView workbookViewId="0"'+(o.sel?' tabSelected="1"':'')+'>'+(o.freeze?'<pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/>':'')+'</sheetView></sheetViews>'+
+    '<sheetFormatPr defaultColWidth="14.43" defaultRowHeight="15"/><cols>'+cols+'</cols><sheetData>'+filas.join("")+'</sheetData>'+
+    (o.filtro?'<autoFilter ref="'+o.filtro+'"/>':'')+
+    (o.merges&&o.merges.length?'<mergeCells count="'+o.merges.length+'">'+o.merges.map(function(m){ return '<mergeCell ref="'+m+'"/>'; }).join("")+'</mergeCells>':'')+
+    '<pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0" footer="0"/><pageSetup orientation="landscape"/>'+
+    (o.dibujo?'<drawing r:id="rId1"/>':'')+'</worksheet>';
+}
+/* Datos ya cruzados que usan todas las hojas */
+function xlContexto(){
+  var F=rrt.final||[], rems=rrt.cab.remisiones||[], fila={}, fuera=[];
+  F.forEach(function(f,i){ fila[f.prod]=5+i; if(f.enRemision===false) fuera.push(f); });
+  var rec=F.filter(function(f){ return f.recibido>0; }).sort(function(x,y){
+    var a=+x.prod, b=+y.prod; if(isFinite(a)&&isFinite(b)&&a!==b) return a-b; return x.prod<y.prod?-1:(x.prod>y.prod?1:0); });
+  return { F:F, n:F.length, rems:rems, remTxt:rems.join(" / "), L:rrt.lineas||[], rec:rec, fila:fila, fuera:fuera,
+    crit:F.filter(function(f){ return f.critica; }),
+    nomRem:("Remision_PDF_"+rems.join("_")).replace(/[^\w]/g,"_").slice(0,31),
+    cte:rrt.cab.centro||"", cons:rrt.constancia?" | Constancia HU: "+rrt.constancia:"" };
+}
+function xlTitulos(R,S,a1,a2){
+  xlPon(R,1,0,{s:S({b:1,sz:14,c:"1E3A5F"}),v:a1}); xlPon(R,2,0,{s:S({i:1,sz:10,c:"4A5568"}),v:a2});
+}
+function xlEncab(R,S,fila,hs,aln){
+  hs.forEach(function(h,i){ xlPon(R,fila,i,{s:S({b:1,sz:10,c:"FFFFFF",f:"1E3A5F",bd:"t",h:aln[i],v:"center"}),v:h}); });
+  xlAlto(R,fila,24);
+}
+function xlBanda(k){ return k%2?"F4F7FA":"FFFFFF"; }
+function xlTotal(S){ return S({b:1,sz:10,c:"1A202C",f:"E2E8F0",bd:"d"}); }
+/* ---- Hoja 1: Planilla_Reconteo_Ciego (sin cantidades de remisión) ---- */
+function xlPlanilla(K,S){
+  var R={}, F=K.F, fin=4+Math.max(1,K.n), k=K.crit.length, i;
+  xlTitulos(R,S,"PLANILLA DE RECONTEO CIEGO — NOVEDADES DE MAYOR IMPACTO",
+    "Remisión No. "+K.remTxt+" | Formato sin cantidades previas para verificación física en bodega y reingreso al sistema"+K.cons);
+  var lab=S({b:1,sz:9,c:"FFFFFF",f:"2C5282",bd:"t",h:"center",v:"center",w:1}), kpi=S({b:1,sz:14,c:"1E3A5F",f:"F4F7FA",bd:"t",h:"center",v:"center",nf:"#,##0"});
+  var nOk=F.filter(function(f){ return f.dif===0; }).length, nDec=F.filter(function(f){ return f.dif!==0 && f.clasif==="Ajuste decimal (<1)"; }).length;
+  [["Total Productos Remisión",0],["",1],["Productos Exactos (OK)",2],["Ajustes Decimales (<1 kg)",3],["",4]].forEach(function(x){ xlPon(R,4,x[1],{s:lab,v:x[0]}); });
+  xlPon(R,5,0,{s:kpi,f:"COUNTA(Comparacion_General!A5:A"+fin+")",v:K.n}); xlPon(R,5,1,{s:kpi,v:""});
+  xlPon(R,5,2,{s:kpi,f:'COUNTIF(Comparacion_General!G5:G'+fin+', "OK")',v:nOk});
+  xlPon(R,5,3,{s:kpi,f:'COUNTIF(Comparacion_General!H5:H'+fin+', "Ajuste decimal (<1)")',v:nDec}); xlPon(R,5,4,{s:kpi,v:""});
+  xlAlto(R,4,24); xlAlto(R,5,27.75);
+  xlEncab(R,S,7,["Producto","Descripción","Unidad","Reconteo","Tipo Novedad"],["center","left","center","center","center"]); xlAlto(R,7,25.5);
+  K.crit.forEach(function(f,j){
+    var r=8+j, cr=K.fila[f.prod], b=xlBanda(j), est=XL_EST[f.estado]||XL_EST.Faltante;
+    var base={sz:10,c:"1A202C",f:b,bd:"t",v:"center"};
+    function st(h){ var o={}; for(var q in base) o[q]=base[q]; o.h=h; return S(o); }
+    xlPon(R,r,0,{s:st("center"),f:"Comparacion_General!A"+cr,v:xlCod(f.prod)});
+    xlPon(R,r,1,{s:st("left"),f:"Comparacion_General!B"+cr,v:f.desc||""});
+    xlPon(R,r,2,{s:st("center"),f:"Comparacion_General!C"+cr,v:f.um});
+    xlPon(R,r,3,{s:S({sz:10,c:"1A202C",f:"FFFFFF",bd:"m",h:"center",v:"center"}),v:f.reconteo===null?"":f.reconteo});
+    xlPon(R,r,4,{s:S({b:1,sz:10,c:est.c,f:est.f,bd:"t",h:"center",v:"center"}),f:"Comparacion_General!G"+cr,v:f.estado});
+    xlAlto(R,r,27.75);
+  });
+  var a=7+k+2, firma=S({b:1,sz:9,c:"1E3A5F",f:"FFFFFF",bd:"t",h:"left",v:"center"});
+  xlPon(R,a,0,{s:S({b:1,sz:10,c:"1A202C"}),v:"EVIDENCIA DE RECONTEO FÍSICO (SOPORTE IMPRESO PARA REINGRESO AL SISTEMA)"});
+  [["Responsable Reconteo:","Firma:","Fecha / Hora:"],["Verificado por (Auditoría):","Firma:","Observaciones:"]].forEach(function(t,j){
+    var r=a+1+j; xlPon(R,r,0,{s:firma,v:t[0]}); xlPon(R,r,1,{s:firma,v:""}); xlPon(R,r,2,{s:firma,v:t[1]}); xlPon(R,r,3,{s:firma,v:t[2]}); xlPon(R,r,4,{s:firma,v:""}); xlAlto(R,r,25.5);
+  });
+  var mg=["A4:B4","D4:E4","A5:B5","D5:E5"]; for(i=1;i<=2;i++) mg.push("A"+(a+i)+":B"+(a+i),"D"+(a+i)+":E"+(a+i));
+  return {nombre:"Planilla_Reconteo_Ciego", R:R, cols:[14,44,24,20,18], merges:mg, fit:true, sel:true};
+}
+/* ---- Hoja 2: Control_Reingreso_Reconteo (reingreso y cruce final de las críticas) ---- */
+function xlControl(K,S){
+  var R={}, hs=["Producto","Descripción","Unidad","Cantidad Remisión","Recibo Inicial","Reconteo Físico","Cantidad Final Validada","Diferencia Final","Estado Final","Justificación"];
+  xlTitulos(R,S,"CONTROL DE REINGRESO Y CRUCE FINAL DE RECONTEO","Al digitar los valores en 'Planilla_Reconteo_Ciego', esta pestaña calcula automáticamente el nuevo cruce vs. Remisión");
+  xlEncab(R,S,4,hs,["center","left","center","right","right","right","right","right","center","left"]);
+  K.crit.forEach(function(f,j){
+    var r=5+j, pr=8+j, cr=K.fila[f.prod], b=xlBanda(j), kg=f.um==="KG", PL="Planilla_Reconteo_Ciego!";
+    function st(h,x){ var o={sz:10,c:"1A202C",f:b,bd:"t",v:"center",h:h}; for(var q in x) o[q]=x[q]; return S(o); }
+    xlPon(R,r,0,{s:st("center"),f:PL+"A"+pr,v:xlCod(f.prod)});
+    xlPon(R,r,1,{s:st("left"),f:PL+"B"+pr,v:f.desc||""});
+    xlPon(R,r,2,{s:st("center"),f:PL+"C"+pr,v:f.um});
+    xlPon(R,r,3,{s:st("right",{nf:xlNf(kg)}),f:"Comparacion_General!D"+cr,v:f.remision});
+    xlPon(R,r,4,{s:st("right",{nf:xlNf(kg)}),f:"Comparacion_General!E"+cr,v:f.recibido});
+    xlPon(R,r,5,{s:st("right",{nf:xlNf(kg)}),f:'IF('+PL+'D'+pr+'="","",'+PL+'D'+pr+')',v:f.reconteo===null?"":f.reconteo});
+    xlPon(R,r,6,{s:st("right",{nf:xlNf(kg)}),f:'IF(F'+r+'="", E'+r+', F'+r+')',v:f.validado});
+    xlPon(R,r,7,{s:st("right",{nf:xlNfDif(kg),b:1}),f:"ROUND(G"+r+"-D"+r+", 3)",v:f.difFinal});
+    xlPon(R,r,8,{s:st("center"),f:'IF(F'+r+'="", "Pendiente reconteo", IF(H'+r+'=0, "Conciliado OK", IF(H'+r+'<0, "Faltante confirmado", "Sobrante confirmado")))',v:f.estadoFinal});
+    xlPon(R,r,9,{s:st("left"),v:(rrt.justif&&rrt.justif[f.prod])||""});
+  });
+  return {nombre:"Control_Reingreso_Reconteo", R:R, cols:[12,38,10,18,16,16,22,16,22,40], dibujo:K.crit.length>0};
+}
+/* ---- Hoja 3: Recibo_Fisico (conteo ciego inicial, un renglón por producto) ---- */
+function xlRecibo(K,S){
+  var R={}, M=K.rec.length, fin=Math.max(5,4+M);
+  xlTitulos(R,S,"SOPORTE DE RECEPCIÓN FÍSICA (PLANILLAS NOTA CIEGA)","Conteo físico correspondiente a Remisión "+K.remTxt+(K.cte?" — Centro "+K.cte:"")+
+    (K.fuera.length?" (incluye ref. "+K.fuera.map(function(f){ return f.prod; }).join(", ")+" que no está en la remisión)":""));
+  xlEncab(R,S,4,["Ítem","Origen Planilla","Producto","Descripción","Unidad","Cantidad Recibida"],["center","center","center","left","center","right"]);
+  K.rec.forEach(function(f,j){
+    var r=5+j, b=xlBanda(j); function st(h,x){ var o={sz:10,c:"1A202C",f:b,bd:"t",h:h}; for(var q in x) o[q]=x[q]; return S(o); }
+    xlPon(R,r,0,{s:st("center"),v:j+1}); xlPon(R,r,1,{s:st("center"),v:"Conteo ciego RRT"}); xlPon(R,r,2,{s:st("center"),v:xlCod(f.prod)});
+    xlPon(R,r,3,{s:st("left"),v:f.desc||""}); xlPon(R,r,4,{s:st("center"),v:f.um}); xlPon(R,r,5,{s:st("right",{nf:xlNf(f.um==="KG")}),v:f.recibido});
+  });
+  var t=5+M, T=xlTotal(S), tot=K.rec.reduce(function(s,f){ return s+f.recibido; },0);
+  xlPon(R,t,0,{s:T,v:"TOTAL"}); for(var c=1;c<=3;c++) xlPon(R,t,c,{s:T,v:""});
+  xlPon(R,t,4,{s:T,f:'COUNTA(C5:C'+fin+') & " ítems"',v:M+" ítems"});
+  xlPon(R,t,5,{s:S({b:1,sz:10,c:"1A202C",f:"E2E8F0",bd:"d",nf:"#,##0.0"}),f:"SUM(F5:F"+fin+")",v:Math.round(tot*1000)/1000});
+  return {nombre:"Recibo_Fisico", R:R, cols:[8,20,12,40,10,18], freeze:true, filtro:M?"A4:F"+(4+M):""};
+}
+/* ---- Hoja 4: Remision_PDF_<n> (transcripción de la remisión) ---- */
+function xlRemision(K,S){
+  var R={}, L=K.L.length, fin=Math.max(5,4+L), multi=K.rems.length>1;
+  xlTitulos(R,S,"TRANSCRIPCIÓN REMISIÓN No. "+K.remTxt+" (SOPORTE PDF)","Alpina Productos Alimenticios S.A.S BIC | Fecha Doc: "+(rrt.fecha||"")+" | Destino: "+
+    ((rrt.almacen?rrt.almacen+" ":"")+(K.cte?"(C"+K.cte+")":"")).trim()+(rrt.cab.preparo?" | Preparó: "+rrt.cab.preparo:""));
+  var hs=["Línea","Pág. PDF","Producto","Descripción","Fecha Venc.","Lote","Unidad","Cantidad Enviada"], al=["center","center","center","left","center","center","center","right"];
+  if(multi){ hs.push("Remisión"); al.push("center"); }
+  xlEncab(R,S,4,hs,al);
+  var tot=0;
+  K.L.forEach(function(l,j){
+    var r=5+j, b=xlBanda(j), kg=String(l.um||"").toUpperCase()==="KG"; function st(h,x){ var o={sz:10,c:"1A202C",f:b,bd:"t",h:h}; for(var q in x) o[q]=x[q]; return S(o); }
+    tot+=Number(l.cant)||0;
+    xlPon(R,r,0,{s:st("center"),v:j+1}); xlPon(R,r,1,{s:st("center"),v:l.pag!==undefined&&l.pag!==null&&l.pag!==""?Number(l.pag)||String(l.pag):""});
+    xlPon(R,r,2,{s:st("center"),v:xlCod(xlProd(l.prod))}); xlPon(R,r,3,{s:st("left"),v:l.desc||""});
+    xlPon(R,r,4,{s:st("center"),v:l.fven||""}); xlPon(R,r,5,{s:st("center"),v:l.lote||""}); xlPon(R,r,6,{s:st("center"),v:l.um||"UN"});
+    xlPon(R,r,7,{s:st("right",{nf:kg?"#,##0.000":"#,##0"}),v:Number(l.cant)||0});
+    if(multi) xlPon(R,r,8,{s:st("center"),v:l.rem||""});
+  });
+  var t=5+L, T=xlTotal(S);
+  xlPon(R,t,0,{s:T,v:"TOTAL PDF"}); for(var c=1;c<=5;c++) xlPon(R,t,c,{s:T,v:""});
+  xlPon(R,t,6,{s:T,f:'COUNTA(C5:C'+fin+') & " líneas"',v:L+" líneas"});
+  xlPon(R,t,7,{s:S({b:1,sz:10,c:"1A202C",f:"E2E8F0",bd:"d",nf:"#,##0.000"}),f:"SUM(H5:H"+fin+")",v:Math.round(tot*1000)/1000});
+  if(multi) xlPon(R,t,8,{s:T,v:""});
+  return {nombre:K.nomRem, R:R, cols:[8,10,12,42,14,16,10,18].concat(multi?[14]:[]), freeze:true, filtro:L?"A4:"+(multi?"I":"H")+(4+L):""};
+}
+/* ---- Hoja 5: Comparacion_General (todos los productos, de mayor a menor diferencia) ---- */
+function xlComparacion(K,S){
+  var R={}, n=K.n, fin=Math.max(5,4+n), obs=K.fuera.length>0, RM=K.nomRem+"!", RF="Recibo_Fisico!";
+  var rFin=Math.max(5,4+K.L.length), cFin=Math.max(5,4+K.rec.length);
+  xlTitulos(R,S,"CONCILIACIÓN GENERAL: REMISIÓN "+K.remTxt+" VS. RECIBO FÍSICO","Ordenado de mayor a menor diferencia (+ Sobrante / - Faltante) — Vinculado con SUMAR.SI a las pestañas soporte"+K.cons);
+  var hs=["Producto","Descripción","Unidad","Cantidad Remisión","Cantidad Recibida","Diferencia","Estado Conciliación","Clasificación"], al=["center","left","center","right","right","right","center","center"];
+  if(obs){ hs.push("Observación"); al.push("left"); }
+  xlEncab(R,S,4,hs,al);
+  var sD=0, sE=0, sF=0;
+  K.F.forEach(function(f,j){
+    var r=5+j, b=xlBanda(j), kg=f.um==="KG", e=XL_EST[f.estado]||XL_EST.OK, hay=f.dif!==0;
+    function st(h,x){ var o={sz:10,c:"1A202C",f:b,bd:"t",h:h}; for(var q in x) o[q]=x[q]; return S(o); }
+    sD+=f.remision; sE+=f.recibido; sF+=f.dif;
+    xlPon(R,r,0,{s:st("center"),v:xlCod(f.prod)}); xlPon(R,r,1,{s:st("left"),v:f.desc||""}); xlPon(R,r,2,{s:st("center"),v:f.um});
+    xlPon(R,r,3,{s:st("right",{nf:xlNf(kg)}),f:"SUMIF("+RM+"$C$5:$C$"+rFin+", A"+r+", "+RM+"$H$5:$H$"+rFin+")",v:f.remision});
+    xlPon(R,r,4,{s:st("right",{nf:xlNf(kg)}),f:"SUMIF("+RF+"$C$5:$C$"+cFin+", A"+r+", "+RF+"$F$5:$F$"+cFin+")",v:f.recibido});
+    xlPon(R,r,5,{s:hay?S({b:1,sz:10,c:e.c,f:e.f,bd:"t",h:"right",nf:xlNfDif(kg)}):st("right",{nf:xlNfDif(kg)}),f:"ROUND(E"+r+"-D"+r+", 3)",v:f.dif});
+    xlPon(R,r,6,{s:S({b:1,sz:10,c:e.c,f:e.f,bd:"t",h:"center"}),f:'IF(F'+r+'=0, "OK", IF(F'+r+'<0, "Faltante", "Sobrante"))',v:f.estado});
+    xlPon(R,r,7,{s:st("center"),f:'IF(F'+r+'=0, "Sin novedad", IF(OR(ABS(F'+r+')>=1, C'+r+'<>"KG"), "Mayor impacto (>=1)", "Ajuste decimal (<1)"))',v:f.clasif});
+    if(obs) xlPon(R,r,8,{s:st("left"),v:f.enRemision===false?"Fuera de remisión"+(f.sugerido?" · ¿es "+f.sugerido+"?":""):""});
+  });
+  var t=5+n, T=xlTotal(S), fm=function(nf){ return S({b:1,sz:10,c:"1A202C",f:"E2E8F0",bd:"d",nf:nf}); }, r3=function(v){ return Math.round(v*1000)/1000; };
+  xlPon(R,t,0,{s:T,v:"TOTAL"}); xlPon(R,t,1,{s:T,f:'COUNTA(A5:A'+fin+') & " productos únicos"',v:n+" productos únicos"}); xlPon(R,t,2,{s:T,v:""});
+  xlPon(R,t,3,{s:fm("#,##0.0"),f:"SUM(D5:D"+fin+")",v:r3(sD)}); xlPon(R,t,4,{s:fm("#,##0.0"),f:"SUM(E5:E"+fin+")",v:r3(sE)});
+  xlPon(R,t,5,{s:fm("+#,##0.0;-#,##0.0;0.0"),f:"SUM(F5:F"+fin+")",v:r3(sF)}); xlPon(R,t,6,{s:T,v:""}); xlPon(R,t,7,{s:T,v:""}); if(obs) xlPon(R,t,8,{s:T,v:""});
+  return {nombre:"Comparacion_General", R:R, cols:[12,40,10,18,18,15,20,24].concat(obs?[30]:[]), freeze:true, filtro:n?"A4:"+(obs?"I":"H")+(4+n):""};
+}
+/* Gráfico de barras de Control_Reingreso_Reconteo: «Diferencias por Validar» (igual al modelo) */
+function xlGrafico(K){
+  var k=K.crit.length, hoja="Control_Reingreso_Reconteo", fin=4+k;
+  function tit(t,sz){ return '<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr lang="es-CO" sz="'+sz+'" b="0"/><a:t>'+xe(t)+'</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>'; }
+  var cat=K.crit.map(function(f,i){ return '<c:pt idx="'+i+'"><c:v>'+xe(f.desc||f.prod)+'</c:v></c:pt>'; }).join("");
+  var val=K.crit.map(function(f,i){ return '<c:pt idx="'+i+'"><c:v>'+f.difFinal+'</c:v></c:pt>'; }).join("");
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>'+
+    tit("Diferencias por Validar (+ Sobrante / - Faltante)",1400)+'<c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/><c:varyColors val="0"/>'+
+    '<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:strRef><c:f>'+hoja+'!$H$4</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Diferencia Final</c:v></c:pt></c:strCache></c:strRef></c:tx>'+
+    '<c:spPr><a:solidFill><a:srgbClr val="2C5282"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/>'+
+    '<c:cat><c:strRef><c:f>'+hoja+'!$B$5:$B$'+fin+'</c:f><c:strCache><c:ptCount val="'+k+'"/>'+cat+'</c:strCache></c:strRef></c:cat>'+
+    '<c:val><c:numRef><c:f>'+hoja+'!$H$5:$H$'+fin+'</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="'+k+'"/>'+val+'</c:numCache></c:numRef></c:val></c:ser>'+
+    '<c:gapWidth val="150"/><c:axId val="111111"/><c:axId val="222222"/></c:barChart>'+
+    '<c:catAx><c:axId val="111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>'+tit("Producto",1000)+'<c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:crossAx val="222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>'+
+    '<c:valAx><c:axId val="222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorGridlines/>'+tit("Diferencia (UN / KG)",1000)+'<c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>'+
+    '</c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>';
+}
+function xlDibujo(fila){
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">'+
+    '<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>'+fila+'</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="6477000" cy="2876550"/>'+
+    '<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>'+
+    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>';
+}
+function rrtXlsx(){
+  var K=xlContexto(), lib=xlEstilos(), S=lib.e;
+  var hojas=[xlPlanilla(K,S), xlControl(K,S), xlRecibo(K,S), xlRemision(K,S), xlComparacion(K,S)];
+  var CT="application/vnd.openxmlformats-officedocument.", RT="http://schemas.openxmlformats.org/officeDocument/2006/relationships/", H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  var conGraf=hojas[1].dibujo===true, files=[], filtros=[];
+  hojas.forEach(function(h,i){
+    if(h.filtro) filtros.push('<definedName name="_xlnm._FilterDatabase" localSheetId="'+i+'" hidden="1">'+h.nombre+'!'+h.filtro.replace(/([A-Z]+)(\d+)/g,'$$$1$$$2')+'</definedName>');
+  });
+  files.push({name:"[Content_Types].xml",data:enc2(H+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+
+    '<Override PartName="/xl/workbook.xml" ContentType="'+CT+'spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="'+CT+'spreadsheetml.styles+xml"/>'+
+    hojas.map(function(h,i){ return '<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="'+CT+'spreadsheetml.worksheet+xml"/>'; }).join("")+
+    (conGraf?'<Override PartName="/xl/drawings/drawing1.xml" ContentType="'+CT+'drawing+xml"/><Override PartName="/xl/charts/chart1.xml" ContentType="'+CT+'drawingml.chart+xml"/>':'')+'</Types>')});
+  files.push({name:"_rels/.rels",data:enc2(H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'+RT+'officeDocument" Target="xl/workbook.xml"/></Relationships>')});
+  files.push({name:"xl/workbook.xml",data:enc2(H+'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+
+    hojas.map(function(h,i){ return '<sheet name="'+xe(h.nombre)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>'; }).join("")+'</sheets>'+(filtros.length?'<definedNames>'+filtros.join("")+'</definedNames>':'')+'<calcPr fullCalcOnLoad="1"/></workbook>')});
+  files.push({name:"xl/_rels/workbook.xml.rels",data:enc2(H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    hojas.map(function(h,i){ return '<Relationship Id="rId'+(i+1)+'" Type="'+RT+'worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>'; }).join("")+'<Relationship Id="rId'+(hojas.length+1)+'" Type="'+RT+'styles" Target="styles.xml"/></Relationships>')});
+  hojas.forEach(function(h,i){ files.push({name:"xl/worksheets/sheet"+(i+1)+".xml",data:enc2(xlHoja(h))}); });
+  if(conGraf){
+    files.push({name:"xl/worksheets/_rels/sheet2.xml.rels",data:enc2(H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'+RT+'drawing" Target="../drawings/drawing1.xml"/></Relationships>')});
+    files.push({name:"xl/drawings/drawing1.xml",data:enc2(xlDibujo(4+K.crit.length+2))});
+    files.push({name:"xl/drawings/_rels/drawing1.xml.rels",data:enc2(H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'+RT+'chart" Target="../charts/chart1.xml"/></Relationships>')});
+    files.push({name:"xl/charts/chart1.xml",data:enc2(xlGrafico(K))});
+  }
+  files.push({name:"xl/styles.xml",data:enc2(lib.xml())});
   return zipStore(files);
 }
 /* Remisión por ENLACE (#r=…): tocar el enlace en WhatsApp abre OpsFlow con la

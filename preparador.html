@@ -232,45 +232,184 @@ function textoCorreo(o){
 }
 
 /* ---------------- PDF de la remisión (el que llega por WhatsApp) ----------------
-   El PDF de SAP trae texto real (letra Courier) en bloques «x y Td <hex> Tj».
+   El PDF de SAP trae texto real (letra Courier) en bloques «x y Td <hex> Tj»; el intérprete
+   también entiende TJ, Tm, T*, cm, strings literales y fuentes CID con ToUnicode.
    Se juntan los bloques de una misma altura en renglones y de ahí se leen las
    líneas de producto. inflar(bytes) → Promise<bytes> descomprime un bloque
    (FlateDecode) cuando viene comprimido; en el celular lo da el navegador.   */
 function latin1(u8){ var s=""; for(var i=0;i<u8.length;i+=8192) s+=String.fromCharCode.apply(null, Array.prototype.slice.call(u8.subarray(i,i+8192))); return s; }
-function deHex(h){ var s=""; h=h.replace(/\s+/g,""); for(var i=0;i+1<h.length;i+=2) s+=String.fromCharCode(parseInt(h.substr(i,2),16)); return s; }
+function deHex(h){ var s=""; h=h.replace(/\s+/g,""); if(h.length%2) h+="0"; for(var i=0;i+1<h.length;i+=2) s+=String.fromCharCode(parseInt(h.substr(i,2),16)); return s; }
 function deLiteral(t){ return t.replace(/\\([nrtbf()\\]|[0-7]{1,3})/g,function(m,c){ var e={n:"\n",r:"\r",t:"\t",b:"\b",f:"\f","(":"(",")":")","\\":"\\"}; return e[c]!==undefined?e[c]:String.fromCharCode(parseInt(c,8)); }); }
-function bloquesPdf(contenido){
-  var out=[], re=/BT([\s\S]*?)ET/g, m;
-  while((m=re.exec(contenido))){
-    var b=m[1], pos=b.match(/(-?[\d.]+)\s+(-?[\d.]+)\s+T[dm]/), tm=b.match(/[\d.\-]+\s+[\d.\-]+\s+[\d.\-]+\s+[\d.\-]+\s+(-?[\d.]+)\s+(-?[\d.]+)\s+Tm/);
-    var x=tm?+tm[1]:(pos?+pos[1]:0), y=tm?+tm[2]:(pos?+pos[2]:0), txt="", t, rt=/<([0-9A-Fa-f\s]*)>\s*Tj|\(((?:\\.|[^\\)])*)\)\s*Tj/g;
-    while((t=rt.exec(b))) txt += t[1]!==undefined ? deHex(t[1]) : deLiteral(t[2]);
-    if(txt.trim()) out.push({x:x,y:y,t:txt});
+/* Intérprete de contenido: strings literales y hex, Tj / TJ / ' / ", Td TD Tm T* TL, cm q Q,
+   Tf con ToUnicode (fuentes CID / subset). Devuelve trozos {x,y,t}. fuentes: nombre → {bytes,map}|null */
+function trozosPdf(c, fuentes){
+  var out=[], pila=[], args=[], ult=null, i=0, n=c.length;
+  var I=[1,0,0,1,0,0], tm=I.slice(), tlm=I.slice(), ctm=I.slice(), ctms=[], tl=0, fs=1, fuente=null;
+  function mul(a,b){ return [a[0]*b[0]+a[1]*b[2], a[0]*b[1]+a[1]*b[3], a[2]*b[0]+a[3]*b[2], a[2]*b[1]+a[3]*b[3], a[4]*b[0]+a[5]*b[2]+b[4], a[4]*b[1]+a[5]*b[3]+b[5]]; }
+  function mover(tx,ty){ tlm=mul([1,0,0,1,tx,ty],tlm); tm=tlm.slice(); ult=null; }
+  function decod(s){
+    if(!fuente || !fuente.map) return s;
+    var r="", k=fuente.bytes, j, code, ch;
+    for(j=0;j+k<=s.length;j+=k){ code=k===2?(s.charCodeAt(j)<<8)|s.charCodeAt(j+1):s.charCodeAt(j); ch=fuente.map[code]; r+= ch!==undefined ? ch : (k===1 ? String.fromCharCode(code) : ""); }
+    return r;
+  }
+  function mostrar(s, ajuste){
+    var t=decod(s); if(t==="" ) return;
+    if(!ult){ var p=mul(tm,ctm); ult={x:p[4],y:p[5],t:""}; out.push(ult); }
+    ult.t+=t; tm[4]+=t.length*0.5*fs*tm[0] - (ajuste||0)/1000*fs*tm[0];
+  }
+  function esp(c0){ return c0<=32; }
+  function delim(c0){ return c0<=32 || c0===40 || c0===41 || c0===60 || c0===62 || c0===91 || c0===93 || c0===123 || c0===125 || c0===47 || c0===37; }
+  function op(o){
+    var a=args;
+    if(o==="BT"){ tm=I.slice(); tlm=I.slice(); ult=null; }
+    else if(o==="ET") ult=null;
+    else if(o==="q") ctms.push(ctm.slice());
+    else if(o==="Q"){ if(ctms.length) ctm=ctms.pop(); }
+    else if(o==="cm" && a.length>=6) ctm=mul(a.slice(-6),ctm);
+    else if(o==="Tf"){ fuente=(a[0]&&a[0].n!==undefined&&fuentes[a[0].n])||null; fs=+a[1]||1; }
+    else if(o==="TL") tl=+a[0]||0;
+    else if(o==="Td") mover(+a[0]||0,+a[1]||0);
+    else if(o==="TD"){ tl=-(+a[1]||0); mover(+a[0]||0,+a[1]||0); }
+    else if(o==="Tm" && a.length>=6){ tm=a.slice(-6).map(Number); tlm=tm.slice(); ult=null; }
+    else if(o==="T*") mover(0,-tl);
+    else if(o==="Tj" && a[0] && a[0].s!==undefined) mostrar(a[0].s);
+    else if(o==="'" && a[0] && a[0].s!==undefined){ mover(0,-tl); mostrar(a[0].s); }
+    else if(o==='"' && a[2] && a[2].s!==undefined){ mover(0,-tl); mostrar(a[2].s); }
+    else if(o==="TJ" && Array.isArray(a[0])) a[0].forEach(function(e){
+      if(e && e.s!==undefined) mostrar(e.s);
+      else if(typeof e==="number"){ if(-e>200 && ult) ult.t+=" "; tm[4]-=e/1000*fs*tm[0]; }
+    });
+  }
+  while(i<n){
+    var ch=c.charCodeAt(i), j;
+    if(esp(ch)){ i++; continue; }
+    if(ch===37){ while(i<n && c.charCodeAt(i)!==10 && c.charCodeAt(i)!==13) i++; continue; }
+    if(ch===40){ var d=1, s="", e; i++;
+      while(i<n && d>0){ e=c[i];
+        if(e==="\\"){ var nx=c[i+1]; i++;
+          if(nx==="n") s+="\n"; else if(nx==="r") s+="\r"; else if(nx==="t") s+="\t"; else if(nx==="b") s+="\b"; else if(nx==="f") s+="\f";
+          else if(nx>="0" && nx<="7"){ var o8=nx; while(o8.length<3 && c[i+1]>="0" && c[i+1]<="7"){ o8+=c[i+1]; i++; } s+=String.fromCharCode(parseInt(o8,8)&255); }
+          else if(nx==="\r"){ if(c[i+1]==="\n") i++; } else if(nx==="\n"){} else s+=nx;
+          i++; continue; }
+        if(e==="(") d++; else if(e===")"){ d--; if(!d){ i++; break; } }
+        s+=e; i++; }
+      args.push({s:s}); continue; }
+    if(ch===60){
+      if(c.charCodeAt(i+1)===60){ var dd=0; while(i<n){ if(c[i]==="<"&&c[i+1]==="<"){ dd++; i+=2; } else if(c[i]===">"&&c[i+1]===">"){ dd--; i+=2; if(!dd) break; } else i++; } args.push(null); continue; }
+      j=c.indexOf(">",i); if(j<0) j=n; var h=c.slice(i+1,j).replace(/\s+/g,""); if(h.length%2) h+="0"; args.push({s:deHex(h)}); i=j+1; continue; }
+    if(ch===91){ pila.push(args); args=[]; i++; continue; }
+    if(ch===93){ var arr=args; args=pila.length?pila.pop():[]; args.push(arr); i++; continue; }
+    if(ch===47){ j=i+1; while(j<n && !delim(c.charCodeAt(j))) j++; args.push({n:c.slice(i+1,j)}); i=j; continue; }
+    if(ch===62||ch===41||ch===123||ch===125){ i++; continue; }
+    j=i; while(j<n && !delim(c.charCodeAt(j))) j++;
+    var tk=c.slice(i,j); i=j;
+    if(/^[-+]?(\d+\.?\d*|\.\d+)$/.test(tk)){ args.push(parseFloat(tk)); continue; }
+    if(tk==="BI"){ var ei=c.slice(i).search(/\sEI(\s|$)/); i = ei<0 ? n : i+ei+3; args=[]; continue; }
+    op(tk); args=[];
   }
   return out;
 }
+/* Los trozos de una página en renglones: misma altura (tolerancia 2 pt), de izquierda a derecha */
 function renglones(bloques){
-  var filas={};
-  bloques.forEach(function(b){ var k=Math.round(b.y*2)/2; (filas[k]=filas[k]||[]).push(b); });
-  return Object.keys(filas).map(Number).sort(function(a,b){ return b-a; }).map(function(y){
-    return filas[y].sort(function(a,b){ return a.x-b.x; }).map(function(b){ return b.t.trim(); }).join("  ").replace(/\s+$/,"");
+  var ord=bloques.filter(function(b){ return b.t.trim(); }).sort(function(a,b){ return b.y-a.y || a.x-b.x; }), filas=[], ref=null;
+  ord.forEach(function(b){ if(ref===null || Math.abs(b.y-ref)>2){ filas.push([]); ref=b.y; } filas[filas.length-1].push(b); });
+  return filas.map(function(f){
+    return f.sort(function(a,b){ return a.x-b.x; }).map(function(b){ return b.t.trim(); }).join("  ").replace(/\s+$/,"");
   });
 }
-function lineasPdf(u8, inflar){
-  var s=latin1(u8), re=/<<([\s\S]*?)>>\s*stream\r?\n/g, m, trabajos=[];
-  while((m=re.exec(s))){
-    var dict=m[1], ini=m.index+m[0].length, fin=s.indexOf("endstream",ini); if(fin<0) break;
-    var crudo=u8.subarray(ini, fin);
-    if(/\/Subtype\s*\/Image/.test(dict)) continue;
-    if(/\/FlateDecode/.test(dict)) trabajos.push(inflar ? inflar(crudo).then(latin1, function(){ return ""; }) : Promise.resolve(""));
-    else trabajos.push(Promise.resolve(latin1(crudo)));
+/* ToUnicode CMap (bfchar / bfrange) → {bytes:1|2, map:{código:texto}} */
+function cmapPdf(t){
+  var cs=t.match(/begincodespacerange\s*<([0-9A-Fa-f]+)>/), map={}, m, r;
+  function u16(h){ if(h.length<=2) return String.fromCharCode(parseInt(h||"0",16)); var s=""; for(var k=0;k+4<=h.length;k+=4) s+=String.fromCharCode(parseInt(h.substr(k,4),16)); return s; }
+  var rc=/beginbfchar([\s\S]*?)endbfchar/g, pc=/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>/g;
+  while((m=rc.exec(t))){ pc.lastIndex=0; while((r=pc.exec(m[1]))) map[parseInt(r[1],16)]=u16(r[2]); }
+  var rr=/beginbfrange([\s\S]*?)endbfrange/g, pr=/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]*>|\[[^\]]*\])/g;
+  while((m=rr.exec(t))){ pr.lastIndex=0; while((r=pr.exec(m[1]))){
+    var lo=parseInt(r[1],16), hi=Math.min(parseInt(r[2],16),lo+65535), k, d;
+    if(r[3][0]==="["){ d=r[3].match(/<([0-9A-Fa-f]*)>/g)||[]; for(k=lo;k<=hi&&k-lo<d.length;k++) map[k]=u16(d[k-lo].slice(1,-1)); }
+    else { var b=u16(r[3].slice(1,-1)); for(k=lo;k<=hi;k++) map[k]=b.slice(0,-1)+String.fromCharCode(b.charCodeAt(b.length-1)+(k-lo)); }
+  } }
+  return {bytes: cs ? Math.max(1,Math.min(2,cs[1].length/2)) : 1, map:map};
+}
+/* Objetos del PDF: n → {dict, ini, fin, len}. Cada diccionario se lee dentro de su propio objeto. */
+function objetosPdf(s){
+  var objs={}, re=/(\d+)\s+\d+\s+obj\b/g, m, pos=[], i;
+  while((m=re.exec(s))) pos.push({n:+m[1], ini:m.index+m[0].length});
+  for(i=0;i<pos.length;i++){
+    var cuerpo=s.slice(pos[i].ini, i+1<pos.length?pos[i+1].ini:s.length), k=cuerpo.search(/(^|[\s>\]])stream\r?\n|(^|[\s>\]])stream\r(?!\n)/), o={dict:cuerpo, ini:-1, fin:-1, len:null};
+    if(k>=0){
+      var mk=cuerpo.slice(k).match(/stream(\r\n|\n|\r)/); o.dict=cuerpo.slice(0,k+1);
+      o.ini=pos[i].ini+k+mk.index+mk[0].length; o.fin=s.indexOf("endstream",o.ini); if(o.fin<0) o.fin=pos[i].ini+cuerpo.length;
+      var ml=o.dict.match(/\/Length\s+(\d+)(?!\s+\d+\s+R)/); o.len=ml?+ml[1]:null;
+    }
+    objs[pos[i].n]=o;
   }
-  return Promise.all(trabajos).then(function(cs){
-    /* Cada bloque de contenido es una página: se leen por separado (si no, los renglones de
-       las páginas 1, 2 y 3 que están a la misma altura se pegan y se pierden productos). */
-    var out=[]; cs.forEach(function(c){ if(/\bBT\b/.test(c)) out=out.concat(renglones(bloquesPdf(c))); });
-    return out;
+  return objs;
+}
+function dictBal(s, desde){ var i=s.indexOf("<<",desde); if(i<0) return ""; var d=0, j=i; while(j<s.length){ if(s[j]==="<"&&s[j+1]==="<"){ d++; j+=2; } else if(s[j]===">"&&s[j+1]===">"){ d--; j+=2; if(!d) return s.slice(i,j); } else j++; } return s.slice(i); }
+function lineasPdf(u8, inflar){
+  var s=latin1(u8), objs=objetosPdf(s), cache={};
+  function filtros(o){
+    var f=o.dict.match(/\/Filter\s*(\[[^\]]*\]|\/\w+|(\d+)\s+\d+\s+R)/); if(!f) return [];
+    var t=f[2] && objs[f[2]] ? objs[f[2]].dict : f[1];
+    return (t.match(/\/\w+/g)||[]).map(function(x){ return x.slice(1); });
+  }
+  /* Descomprime con tolerancia: /Length exacto, luego el bloque entero y luego sin el salto de línea final
+     (DecompressionStream del navegador rechaza bytes sobrantes tras el final del bloque zlib). */
+  function flujo(n){
+    if(cache[n]) return cache[n];
+    var o=objs[n], fl, c=[], fin, k;
+    if(!o || o.ini<0 || /\/Subtype\s*\/Image/.test(o.dict)) return (cache[n]=Promise.resolve(""));
+    fl=filtros(o);
+    if(!fl.length) return (cache[n]=Promise.resolve(latin1(u8.subarray(o.ini,o.fin))));
+    if(fl.length!==1 || !/^(FlateDecode|Fl)$/.test(fl[0]) || !inflar) return (cache[n]=Promise.resolve(""));
+    if(o.len!==null && o.ini+o.len<=o.fin+2) c.push(u8.subarray(o.ini,o.ini+o.len));
+    for(fin=o.fin,k=0;k<3;k++){ c.push(u8.subarray(o.ini,fin)); if(fin>o.ini && (u8[fin-1]===10||u8[fin-1]===13)) fin--; else break; }
+    return (cache[n]=(function prueba(j){
+      if(j>=c.length) return Promise.resolve("");
+      return inflar(c[j]).then(latin1, function(){ return prueba(j+1); });
+    })(0));
+  }
+  function refs(t){ var r=[], m, re=/(\d+)\s+\d+\s+R/g; while((m=re.exec(t||""))) r.push(+m[1]); return r; }
+  function heredado(o, campo){ var g=0; while(o && g++<20){ var k=o.dict.search(new RegExp("/"+campo+"\\b")); if(k>=0) return {o:o,k:k}; var p=o.dict.match(/\/Parent\s+(\d+)\s+\d+\s+R/); o=p?objs[p[1]]:null; } return null; }
+  function fuentesDe(pag){
+    var h=heredado(pag,"Resources"), mapa={}, fd="", r, k, m, re=/\/([^\s\/<>\[\]()]+)\s+(\d+)\s+\d+\s+R/g;
+    if(!h) return Promise.resolve({});
+    var rt=h.o.dict.slice(h.k+10).replace(/^\s+/,"");
+    var res=/^\d/.test(rt) ? (objs[parseInt(rt,10)]||{dict:""}).dict : dictBal(h.o.dict,h.k);
+    k=res.search(/\/Font\b/); if(k<0) return Promise.resolve({});
+    var ft=res.slice(k+5).replace(/^\s+/,"");
+    fd=/^\d/.test(ft) ? (objs[parseInt(ft,10)]||{dict:""}).dict : dictBal(res,k);
+    var nombres=[];
+    while((m=re.exec(fd))) nombres.push([m[1],+m[2]]);
+    return Promise.all(nombres.map(function(p){
+      var fo=objs[p[1]], tu=fo && fo.dict.match(/\/ToUnicode\s+(\d+)\s+\d+\s+R/);
+      return tu ? flujo(+tu[1]).then(function(t){ mapa[p[0]]=t?cmapPdf(t):null; }) : Promise.resolve();
+    })).then(function(){ return mapa; });
+  }
+  function paginas(){
+    var lista=[], vistos={};
+    (function rec(n,g){ var o=objs[n]; if(!o||vistos[n]||g>30) return; vistos[n]=1;
+      if(/\/Kids\s*\[/.test(o.dict)){ refs(o.dict.slice(o.dict.indexOf("/Kids")).match(/\[[^\]]*\]/)[0]).forEach(function(k){ rec(k,g+1); }); }
+      else if(/\/Type\s*\/Page\b(?!s)/.test(o.dict)) lista.push(o); })(0,0);
+    if(!lista.length){
+      var rt=Object.keys(objs).filter(function(n){ return /\/Type\s*\/Catalog/.test(objs[n].dict); })[0], pg=rt&&objs[rt].dict.match(/\/Pages\s+(\d+)\s+\d+\s+R/);
+      if(pg) (function rec(n,g){ var o=objs[n]; if(!o||vistos["p"+n]||g>30) return; vistos["p"+n]=1;
+        var kd=o.dict.match(/\/Kids\s*(\[[^\]]*\])/);
+        if(kd) refs(kd[1]).forEach(function(k){ rec(k,g+1); }); else if(/\/Type\s*\/Page\b(?!s)/.test(o.dict)) lista.push(o); })(+pg[1],0);
+    }
+    if(!lista.length) Object.keys(objs).map(Number).sort(function(a,b){ return a-b; }).forEach(function(n){ if(/\/Type\s*\/Page\b(?!s)/.test(objs[n].dict)) lista.push(objs[n]); });
+    return lista;
+  }
+  var pags=paginas();
+  var porPagina=pags.map(function(pg){
+    var cm=pg.dict.match(/\/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)/), ids=cm?refs(cm[1]):[];
+    return Promise.all([Promise.all(ids.map(flujo)), fuentesDe(pg)]).then(function(r){ return renglones(trozosPdf(r[0].join("\n"), r[1])); });
   });
+  /* Sin árbol de páginas legible (p.ej. objetos comprimidos): se leen todos los flujos con texto, sin mapas de fuente */
+  if(!porPagina.length) porPagina=Object.keys(objs).map(function(n){ return flujo(n).then(function(c){ return /\bBT\b/.test(c) ? renglones(trozosPdf(c,{})) : []; }); });
+  return Promise.all(porPagina).then(function(ps){ return ps.reduce(function(a,b){ return a.concat(b); },[]); });
 }
 /* De los renglones del PDF a la remisión: número, centro, fecha, líneas y total de control */
 function leerRemisionPdf(rengs){

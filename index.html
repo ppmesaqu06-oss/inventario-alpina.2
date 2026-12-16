@@ -539,6 +539,15 @@ body.p7 #amvCubPlan.on{display:block}
       <div id="inDescBox" style="display:none;margin-top:6px"><label style="color:var(--bad,#d32f2f)">Descripción (digítela)</label><input type="text" id="inDescNew" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase" placeholder="DESCRIPCIÓN DEL PRODUCTO"></div>
       <div class="emb2" id="outEmb2"></div>
     </div>
+    <div class="f" id="ean13Box" style="display:none">
+      <label for="inEan13">EAN13 (opcional)</label>
+      <div style="display:flex;gap:6px">
+        <input type="text" id="inEan13" inputmode="numeric" maxlength="14" autocomplete="off" placeholder="13 dígitos" style="flex:1;min-width:0">
+        <button type="button" class="btn blu sm" id="btnEan13Cam" style="flex:0 0 54px" aria-label="Leer el EAN con la cámara">📷</button>
+      </div>
+      <button type="button" class="btn out sm" id="btnEan13Ok" style="width:100%;margin-top:6px">GUARDAR EAN</button>
+      <div class="hint" id="ean13Msg" role="alert" style="display:none;color:var(--bad,#d32f2f)"></div>
+    </div>
     <button class="btn out sm" id="btnEditCap" style="margin-top:8px">✏️ CORREGIR EMBALAJE</button>
   </div>
 
@@ -4052,8 +4061,79 @@ function setItem(sku,desc,src,code){
     $("codeState").innerHTML = code ? '<span class="badge b-bad">NO REGISTRADO</span> &nbsp;'+esc(code) : "Listo para escanear.";
   }
   calc();
+  ean13Pintar();
   if(modActual().amovil) amvPintar();
 }
+
+/* ---------- EAN13 OPCIONAL DEL SKU EN PANTALLA ---------- */
+/* Hay EAN si la línea trae un código distinto del mismo SKU (la foto y el hablador ponen el SKU como código) */
+function ean13Pintar(){
+  var falta = !!(cur && cur.sku) && (!curEan || curEan===cur.sku);
+  $("ean13Box").style.display = falta ? "" : "none";
+  $("inEan13").value=""; ean13Error("");
+}
+function ean13Error(m){ $("ean13Msg").textContent=m; $("ean13Msg").style.display=m?"block":"none"; }
+function ean13Valido(e){
+  if(!/^\d{13}$/.test(e)) return false;
+  for(var i=0,s=0;i<12;i++) s+=(+e.charAt(i))*(i%2?3:1);
+  return (10-s%10)%10===+e.charAt(12);
+}
+function skuIgual(a,b){ return String(a).replace(/^0+/,"")===String(b).replace(/^0+/,""); }
+/* SKU distinto al que hoy apunta el código (lo propio manda sobre el catálogo), o "" */
+function eanDeOtroSku(ean,sku){
+  var v=variantes(ean), propio=false, i;
+  for(i=0;i<v.length;i++) if(bd[v[i]]){
+    if(!skuIgual(bd[v[i]].sku,sku)) return bd[v[i]].sku;
+    propio=true;
+  }
+  if(propio) return "";
+  for(i=0;i<v.length;i++) if(EAN_BASE[v[i]]){
+    var m=maestro(EAN_BASE[v[i]]), otro=m?m.mat:EAN_BASE[v[i]];
+    return skuIgual(otro,sku)?"":otro;
+  }
+  return "";
+}
+/* Rellena el EAN en las líneas de ese SKU que no lo traen (previa y grabado, todos los procesos).
+   Nunca pisa un EAN existente. Devuelve cuántas líneas cambiaron. */
+function eanPropagar(sku,ean){
+  if(!sku || !/^\d{8,14}$/.test(ean)) return 0;     /* un QR o una etiqueta interna no es un EAN */
+  var n=0;
+  function llenar(r){
+    if(r.ean || !skuIgual(r.sku,sku)) return r;
+    n++; return Object.assign({},r,{ean:ean});
+  }
+  var nBuf=buf.map(llenar), nRecs=recs.map(llenar);
+  if(!n) return 0;
+  buf=nBuf; recs=nRecs; save(K_BUF,buf); save(K_REC,recs);
+  renderPre(); renderReg();
+  if(modActual().amovil) amvPintar();
+  return n;
+}
+function eanAviso(n){ return "EAN guardado · "+n+(n===1?" línea actualizada":" líneas actualizadas"); }
+function ean13Guardar(){
+  if(!cur || !cur.sku) return;
+  var ean=$("inEan13").value.trim(), sku=cur.sku;
+  if(!ean13Valido(ean)){
+    ean13Error("EAN13 no válido: deben ser 13 dígitos con el dígito de control correcto. No se guardó."); beep(false); return;
+  }
+  descNuevaGuardar(sku);
+  var desc=maestro(sku)?(curDesc||""):descMay(curDesc);
+  if(!desc){ ean13Error("Digite primero la descripción del producto."); beep(false); return; }
+  var otro=eanDeOtroSku(ean,sku);
+  if(otro && !confirm("El código "+ean+" ya pertenece al SKU "+otro+".\n¿Reasignarlo al SKU "+sku+"?")) return;
+  var cambios={}; cambios[ean]={sku:sku,desc:desc};
+  variantes(ean).forEach(function(v){ if(bd[v]) cambios[v]=cambios[ean]; });   /* variantes propias: que no sigan al SKU anterior */
+  bd=Object.assign({},bd,cambios); save(K_BD,bd); renderBd(); counters(); avisoBase();
+  curEan=ean; ean13Pintar();
+  $("codeState").innerHTML='<span class="badge b-ok">EAN GUARDADO</span> &nbsp;'+esc(ean)+' → SKU '+esc(sku);
+  toast(eanAviso(eanPropagar(sku,ean))); beep(true);
+}
+$("btnEan13Ok").addEventListener("click",ean13Guardar);
+$("inEan13").addEventListener("keydown",function(e){
+  if(e.key==="Enter"||e.keyCode===13){ e.preventDefault(); ean13Guardar(); }
+});
+$("inEan13").addEventListener("input",function(){ ean13Error(""); });
+$("btnEan13Cam").addEventListener("click",function(){ amvEscanearA("inEan13",null,true); });
 
 /* ---------- HABLADOR CON QR (SKU · LOTE · FECHA en un solo código) --------
    El "hablador" (etiqueta de la caja/estiba, generada desde Excel) puede
@@ -4156,10 +4236,11 @@ function onCode(code,fromCam){
     if(nz2&&nz2!==code) bd[nz2]=bd[code];
     save(K_BD,bd); renderBd(); counters(); avisoBase();
     beep(true);
-    curEan=code;
+    curEan=code; ean13Pintar();
     $("codeState").innerHTML='<span class="badge b-ok">CÓDIGO APRENDIDO</span> &nbsp;'+esc(code)+
       ' → SKU '+esc(cur.sku);
-    toast("Código "+code+" vinculado al SKU "+cur.sku);
+    var nAp=eanPropagar(cur.sku,code);
+    toast(nAp?eanAviso(nAp):"Código "+code+" vinculado al SKU "+cur.sku);
   } else {
     beep(false);
     setItem(null,"",null,code);
@@ -4786,12 +4867,13 @@ $("btnLkOk").addEventListener("click",function(){
   if(!e||!s){ toast("EAN y SKU son obligatorios","err"); return; }
   var m=maestro(s); if(!d) d=descMay(m?m.desc:"");
   if(!d){ toast("Digite la descripción","err"); return; }
+  var nLk=0;
   if(huPend && (e===huPend || e.length>=18)){ hu[e]={sku:s,desc:d}; save(K_HU,hu); huPend=""; }
-  else { bd[e]={sku:s,desc:d}; save(K_BD,bd); }
+  else { bd[e]={sku:s,desc:d}; save(K_BD,bd); nLk=eanPropagar(s,e); }
   renderBd(); counters(); avisoBase();
   $("ovLink").classList.remove("on");
   setItem(s,d,"EAN",e); $("inQty").value="0"; calc();
-  toast("Código "+e+" guardado en la base"); beep(true);
+  toast(nLk?eanAviso(nLk):"Código "+e+" guardado en la base"); beep(true);
 });
 
 /* ==========================================================================
@@ -5027,8 +5109,8 @@ function scanFin(){
   ["btnBurst","btnUndo"].forEach(function(b){ $(b).style.display=""; });
   var lb=document.querySelector("#ovScan .livebox"); if(lb) lb.style.display="";
 }
-function amvEscanearA(id,despues){
-  scanDest={ id:id, despues:despues };
+function amvEscanearA(id,despues,crudo){          /* crudo: escribe el código leído, sin pasarlo a SKU */
+  scanDest={ id:id, despues:despues, crudo:!!crudo };
   $("ovScan").style.zIndex="400";                  /* por encima de la ventana de novedades */
   ["btnBurst","btnUndo"].forEach(function(b){ $(b).style.display="none"; });
   var lb=document.querySelector("#ovScan .livebox"); if(lb) lb.style.display="none";
@@ -5041,7 +5123,7 @@ function amvSkuLeido(code){                        /* EAN, etiqueta GS1 o SKU di
   return r&&r.sku ? String(r.sku).replace(/^0+/,"") : "";
 }
 function scanRecibir(val){
-  var sku=amvSkuLeido(val);
+  var sku=scanDest.crudo ? String(val||"").trim() : amvSkuLeido(val);
   if(!sku){
     beep(false); toast("Código no reconocido","err");
     $("scanMsg").innerHTML="El código <b>"+esc(val)+"</b> no está en la base. Pruebe con otro o cierre y digite el SKU.";
@@ -5888,7 +5970,8 @@ $("btnBadd").addEventListener("click",function(){
   if(!d){ toast("Digite la descripción","err"); return; }
   bd[e]={sku:s,desc:d}; save(K_BD,bd); renderBd(); counters(); avisoBase();
   $("bEan").value=""; $("bSku").value=""; $("bDes").value="";
-  toast("Registrado: "+e+" → "+s); beep(true);
+  var nAlta=eanPropagar(s,e);
+  toast(nAlta?eanAviso(nAlta):"Registrado: "+e+" → "+s); beep(true);
 });
 $("btnBclear").addEventListener("click",function(){ $("bEan").value=""; $("bSku").value=""; $("bDes").value=""; });
 $("btnDelAll").addEventListener("click",function(){
@@ -12782,7 +12865,7 @@ var deferredPrompt=null;
 var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone===true;
 var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
-var APP_VER="2026.12.15.1058";
+var APP_VER="2026.12.16.1726";
 if($("verMsg")) $("verMsg").textContent="Versión "+APP_VER;
 if("serviceWorker" in navigator && location.protocol==="https:"){
   var recargando=false, actualizacionLista=false, habiaControl=!!navigator.serviceWorker.controller;
